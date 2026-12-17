@@ -1,0 +1,116 @@
+# Taleem Nest
+
+Schools, teachers and students in one place.
+
+- **Three kinds of account:** Student, Teacher and School (the school's office or principal). Any email works; no official `@edu.pk` email is needed.
+- **Schools:** a school gets a **teacher code** and a **student code**. Teachers and students join with them (at sign-up or later in Settings). The school can require its approval, keep a **pre-approved list**, pause or remove people, post **announcements**, see **attendance summaries** for every class, and turn the **AI helper** on or off for its students. Joining a school is optional — everyone can use the app on their own.
+- **Classes:** a class has one **class teacher** (class list and daily attendance) and can have **subject teachers**. Each subject has its own teacher, who writes its topics and is the **only teacher who sees students' progress and attendance in that subject**.
+- **Adding students:** with the 6-letter class code, by the class teacher picking them from the school's student list, or by email.
+- **Subjects for chosen students:** a subject can be for the whole class or for selected students only.
+- **Students** see their teachers' subjects and topics appear by themselves, mark topics as learned, see their own attendance, and ask the **AI helper** about a topic with their own free key (Gemini, Groq, OpenAI, Anthropic or any OpenAI-compatible service). Teachers and schools never need a key.
+- **Privacy:** every rule is enforced by the database (Row Level Security), not just the screens. The school sees counts and percentages, never lesson-by-lesson progress.
+
+---
+
+## Set it up from zero (about 15 minutes)
+
+You need three free accounts: **GitHub**, **Supabase** and **Vercel**.
+
+### Step 1 — Make a new Supabase project
+
+1. Open <https://supabase.com/dashboard> and click **New project**. Give it a name (for example `taleem-nest`), set a database password, pick a region close to you (for Pakistan: Mumbai or Singapore), and click **Create**. Wait until it's ready.
+2. Click **SQL Editor** on the left, then **New query**.
+3. Open `supabase/schema.sql` from this folder, copy **all** of it, paste it in, and click **Run**. You should see **Success. No rows returned**. (It's safe to run again later.)
+4. Go to **Authentication → Sign In / Providers → Email** and turn **off** "Confirm email". Click **Save**.
+5. Go to **Project Settings** (gear icon) → **API Keys** and keep the tab open. You'll copy:
+   - **Project URL** — looks like `https://abcd1234.supabase.co` (also under Settings → Data API)
+   - **Publishable key** — starts with `sb_publishable_`
+   - **Secret key** — starts with `sb_secret_` (click **New secret key** if there is none). Keep it private.
+
+### Step 2 — Put the code on GitHub
+
+1. Go to <https://github.com/new>, name the repository `taleem-nest`, and click **Create repository**.
+2. Click **uploading an existing file**.
+3. Open your `Taleem Nest` folder, select **everything inside it** (`api`, `assets`, `src`, `supabase`, `scripts`, `tests`, `index.html`, `vercel.json`, `package.json` …) and drag it onto the GitHub page. Upload what's *inside* the folder, so `index.html` ends up at the top of the repository.
+4. Click **Commit changes**.
+
+### Step 3 — Deploy on Vercel
+
+1. Go to <https://vercel.com/new> and click **Import** next to `taleem-nest`.
+2. **Framework Preset:** Other. **Root Directory:** leave as is (`./`), because `index.html` is at the top.
+3. Open **Environment Variables** and add these 4:
+
+   | Name | Value |
+   |---|---|
+   | `SUPABASE_URL` | the Project URL from Step 1 |
+   | `SUPABASE_ANON_KEY` | the publishable key (`sb_publishable_…`) |
+   | `SUPABASE_SERVICE_ROLE_KEY` | the secret key (`sb_secret_…`) |
+   | `KEY_ENCRYPTION_SECRET` | 40+ random letters and numbers you make up. Save a copy and never change it later. |
+
+   To make a random secret on Windows, open PowerShell and run:
+   `-join ((48..57)+(65..90)+(97..122) | Get-Random -Count 48 | % {[char]$_})`
+4. Click **Deploy**. Copy your site address when it's done, for example `https://taleem-nest-xyz.vercel.app`.
+
+### Step 4 — Tell Supabase your site address
+
+Supabase → **Authentication → URL Configuration**:
+- **Site URL:** your Vercel address
+- **Redirect URLs:** add `https://YOUR-SITE.vercel.app/**`
+
+Click **Save**.
+
+### Step 5 — Try the whole flow
+
+1. Open `https://YOUR-SITE.vercel.app/api/config`. You should see your Supabase URL. If you see `"missing"`, fix that environment variable in Vercel and click **Redeploy**.
+2. **School:** open the site, click **I'm a school**, and create your school. The dashboard shows the **teacher code** and the **student code**.
+3. **Teacher:** in another browser (or a private window), sign up as **Teacher** and enter the teacher code. Back in the school account, approve the teacher (Dashboard → Waiting for your approval).
+4. **Class:** in the school account go to **Classes → New class**, name it, and pick the class teacher.
+5. **Student:** in a third browser, sign up as **Student** with the student code. Add a free Gemini or Groq key, or skip it.
+6. **Teacher:** open the class → **Students → Add from school list**, then **Subjects & topics → Add subject → Add topic**.
+7. **Student:** open **My Classes**. The class, subject and topic are there. Open the topic and try **Explain it simply**.
+
+**Free AI keys for students**
+- Gemini: <https://aistudio.google.com/apikey> (keys look like `AIza…` or `AQ.…`)
+- Groq: <https://console.groq.com/keys> (keys look like `gsk_…`)
+
+---
+
+## Run it on your own computer (Windows)
+
+Double-clicking `index.html` won't work (it stays on "Opening your nest…"), because the app also needs its small server part. Use the starter instead:
+
+1. **Install Node.js** (once): download the **LTS** version from <https://nodejs.org> and install it with the default options.
+2. **Set up Supabase** if you haven't yet (Step 1 above). Running locally uses the same Supabase project as your Vercel site, so the accounts and data are shared.
+3. **Double-click `start-local.bat`** in the `Taleem Nest` folder. The first time, it creates a settings file **next to** the folder: `D:\taleem-nest.env`. It sits outside the project folder on purpose, so your secret keys never get uploaded to GitHub.
+4. **Open `D:\taleem-nest.env` in Notepad** and fill in the same 4 values you put in Vercel (`SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `KEY_ENCRYPTION_SECRET`). Save it.
+5. **Close the black window and double-click `start-local.bat` again.** Your browser opens <http://localhost:3000>. Keep the black window open while you use the app; press **Ctrl+C** (or close it) to stop.
+6. Optional: in Supabase → **Authentication → URL Configuration → Redirect URLs**, add `http://localhost:3000/**`. This is only needed for password-reset emails.
+
+Without the settings file filled in, the app still opens, but only the student demo works.
+If you see "Port 3000 is already in use", another copy is already running: close its window first.
+
+## Changing the app
+
+The site is already built: `index.html` and `assets/` are what Vercel serves, and the `api/` folder runs on Vercel. The source is in `src/`.
+If you change anything in `src/`, rebuild before uploading (in Command Prompt, inside the folder):
+
+```
+npm install
+npm run build
+npm test
+npm run dev
+```
+
+`npm run dev` does the same as `start-local.bat`.
+
+## Troubleshooting
+
+| What you see | What to do |
+|---|---|
+| Vercel shows **404** | `index.html` isn't at the top of the repo. Re-upload the files themselves, not the folder, or set Vercel → Settings → Build and Deployment → **Root Directory** to the folder that has `index.html`, then redeploy. |
+| "Accounts are unavailable" on sign-up | `/api/config` isn't working. Check the 4 environment variables, then **Redeploy**. |
+| "The database is not set up yet" | Run all of `supabase/schema.sql` in the Supabase SQL Editor. |
+| Sign-up asks you to check your email | Turn off "Confirm email" (Step 1.4), or confirm the email and sign in. |
+| A teacher can't see the school's classes | The school must approve them first (School → People → Waiting). |
+| A student gets "This class is only for students of its school" | They need to join the school first (Settings → My school), or the school can allow outside students in School settings. |
+| Students' AI keys stopped working after a change | `KEY_ENCRYPTION_SECRET` was changed. Put the old value back, or students add their keys again. |
