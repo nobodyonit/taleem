@@ -1046,6 +1046,191 @@ begin
   );
 end $$;
 
+-- ---------- 6.7c Linked documents, topic quizzes and special tests ----------
+-- Documents are NOT stored here: a topic keeps up to 8 named links (Google Drive, OneDrive, Dropbox ...).
+alter table public.class_topics add column if not exists resources jsonb not null default '[]'::jsonb;
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'class_topics_resources_chk') then
+    alter table public.class_topics add constraint class_topics_resources_chk
+      check (jsonb_typeof(resources) = 'array' and jsonb_array_length(resources) <= 8 and pg_column_size(resources) <= 4000);
+  end if;
+end $$;
+
+-- Quiz questions written by the teacher for one topic (multiple choice). Students never read this table:
+-- they get the questions without answers from topic_quiz() and are graded inside submit_topic_quiz().
+create table if not exists public.topic_questions (
+  id          uuid        primary key default gen_random_uuid(),
+  topic_id    uuid        not null,
+  class_id    uuid        not null,
+  position    integer     not null default 0,
+  question    text        not null check (char_length(btrim(question)) between 1 and 500),
+  options     jsonb       not null check (jsonb_typeof(options) = 'array' and jsonb_array_length(options) between 2 and 5 and pg_column_size(options) <= 2500),
+  answer      integer     not null check (answer between 0 and 4),
+  explanation text        not null default '' check (char_length(explanation) <= 500),
+  created_at  timestamptz not null default now(),
+  check (answer < jsonb_array_length(options)),
+  foreign key (topic_id, class_id) references public.class_topics (id, class_id) on delete cascade
+);
+create index if not exists topic_questions_topic_idx on public.topic_questions (topic_id, position);
+
+-- Every quiz try of a student. 'teacher' = the teacher's questions (graded here), 'ai' = a quiz the student's own AI made.
+create table if not exists public.topic_quiz_attempts (
+  id         uuid        primary key default gen_random_uuid(),
+  topic_id   uuid        not null,
+  class_id   uuid        not null,
+  student_id uuid        not null default auth.uid() references public.accounts (id) on delete cascade,
+  score      integer     not null check (score between 0 and 100),
+  correct    integer     not null check (correct >= 0),
+  total      integer     not null check (total between 1 and 50),
+  source     text        not null default 'teacher' check (source in ('teacher', 'ai')),
+  created_at timestamptz not null default now(),
+  foreign key (topic_id, class_id) references public.class_topics (id, class_id) on delete cascade
+);
+create index if not exists topic_quiz_attempts_topic_idx on public.topic_quiz_attempts (topic_id, student_id);
+create index if not exists topic_quiz_attempts_class_idx on public.topic_quiz_attempts (class_id);
+
+-- A special test: opens and closes at set times, has a time limit, one attempt per student.
+create table if not exists public.tests (
+  id           uuid        primary key default gen_random_uuid(),
+  class_id     uuid        not null,
+  subject_id   uuid        not null,
+  title        text        not null check (char_length(btrim(title)) between 1 and 120),
+  instructions text        not null default '' check (char_length(instructions) <= 2000),
+  opens_at     timestamptz not null,
+  closes_at    timestamptz not null,
+  duration_min integer     not null default 30 check (duration_min between 1 and 300),
+  created_by   uuid        default auth.uid() references public.accounts (id) on delete set null,
+  created_at   timestamptz not null default now(),
+  check (closes_at > opens_at),
+  foreign key (subject_id, class_id) references public.class_subjects (id, class_id) on delete cascade
+);
+create index if not exists tests_class_idx on public.tests (class_id, opens_at);
+
+create table if not exists public.test_questions (
+  id          uuid        primary key default gen_random_uuid(),
+  test_id     uuid        not null references public.tests (id) on delete cascade,
+  position    integer     not null default 0,
+  question    text        not null check (char_length(btrim(question)) between 1 and 500),
+  options     jsonb       not null check (jsonb_typeof(options) = 'array' and jsonb_array_length(options) between 2 and 5 and pg_column_size(options) <= 2500),
+  answer      integer     not null check (answer between 0 and 4),
+  created_at  timestamptz not null default now(),
+  check (answer < jsonb_array_length(options))
+);
+create index if not exists test_questions_test_idx on public.test_questions (test_id, position);
+
+create table if not exists public.test_attempts (
+  id           uuid        primary key default gen_random_uuid(),
+  test_id      uuid        not null references public.tests (id) on delete cascade,
+  class_id     uuid        not null,
+  student_id   uuid        not null,
+  started_at   timestamptz not null default now(),
+  submitted_at timestamptz,
+  correct      integer,
+  total        integer,
+  unique (test_id, student_id),
+  foreign key (class_id, student_id) references public.class_members (class_id, student_id) on delete cascade
+);
+create index if not exists test_attempts_class_idx on public.test_attempts (class_id);
+
+create or replace function public.teaches_test(tid uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from public.tests t where t.id = tid and public.teaches_subject(t.subject_id)) $$;
+
+-- Questions of a test can only be changed before it opens (so nobody's paper changes under them).
+create or replace function public.test_editable(tid uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from public.tests t where t.id = tid and t.opens_at > now() and public.teaches_subject(t.subject_id)) $$;
+
+-- The topic's quiz without the answers (students; the topic's teacher may preview).
+create or replace function public.topic_quiz(p_topic uuid) returns json
+language plpgsql stable security definer set search_path = public as $$
+begin
+  if not (public.can_see_topic(p_topic) or public.teaches_topic(p_topic)) then raise exception 'not-allowed' using errcode = '42501'; end if;
+  return coalesce((select json_agg(json_build_object('id', q.id, 'question', q.question, 'options', q.options) order by q.position, q.created_at)
+                   from public.topic_questions q where q.topic_id = p_topic), '[]'::json);
+end $$;
+
+-- Grades a quiz here, so the answers never reach the browser before the student has answered.
+-- 70% or more counts as "learned", exactly like pressing "Mark as learned".
+create or replace function public.submit_topic_quiz(p_topic uuid, p_answers jsonb) returns json
+language plpgsql security definer set search_path = public as $$
+declare v_class uuid; v_total int; v_correct int := 0; v_score int; r record; v_given int; v_ok boolean; res json[] := '{}';
+begin
+  select class_id into v_class from public.class_topics where id = p_topic;
+  if v_class is null or not public.can_see_topic(p_topic) then raise exception 'not-allowed' using errcode = '42501'; end if;
+  select count(*) into v_total from public.topic_questions where topic_id = p_topic;
+  if v_total = 0 then raise exception 'no-questions' using errcode = 'P0001'; end if;
+  for r in select * from public.topic_questions where topic_id = p_topic order by position, created_at loop
+    v_given := case when (p_answers ->> r.id::text) ~ '^[0-4]$' then (p_answers ->> r.id::text)::int else null end;
+    v_ok := v_given is not null and v_given = r.answer;
+    if v_ok then v_correct := v_correct + 1; end if;
+    res := res || json_build_object('id', r.id, 'given', v_given, 'answer', r.answer, 'correct', v_ok, 'explanation', r.explanation);
+  end loop;
+  v_score := round(v_correct * 100.0 / v_total);
+  insert into public.topic_quiz_attempts (topic_id, class_id, student_id, score, correct, total, source)
+    values (p_topic, v_class, auth.uid(), v_score, v_correct, v_total, 'teacher');
+  if v_score >= 70 then
+    insert into public.topic_progress (topic_id, class_id, student_id) values (p_topic, v_class, auth.uid()) on conflict do nothing;
+  end if;
+  return json_build_object('score', v_score, 'correct', v_correct, 'total', v_total, 'passed', v_score >= 70, 'results', to_json(res));
+end $$;
+
+-- A quiz made by the student's own AI from the lesson (nothing to grade here, so the score is the student's own report).
+create or replace function public.record_ai_quiz(p_topic uuid, p_correct integer, p_total integer) returns json
+language plpgsql security definer set search_path = public as $$
+declare v_class uuid; v_score int;
+begin
+  select class_id into v_class from public.class_topics where id = p_topic;
+  if v_class is null or not public.can_see_topic(p_topic) then raise exception 'not-allowed' using errcode = '42501'; end if;
+  if p_total is null or p_total < 1 or p_total > 20 or p_correct is null or p_correct < 0 or p_correct > p_total then raise exception 'invalid' using errcode = 'P0001'; end if;
+  v_score := round(p_correct * 100.0 / p_total);
+  insert into public.topic_quiz_attempts (topic_id, class_id, student_id, score, correct, total, source)
+    values (p_topic, v_class, auth.uid(), v_score, p_correct, p_total, 'ai');
+  if v_score >= 70 then
+    insert into public.topic_progress (topic_id, class_id, student_id) values (p_topic, v_class, auth.uid()) on conflict do nothing;
+  end if;
+  return json_build_object('score', v_score, 'passed', v_score >= 70);
+end $$;
+
+-- Starts (or resumes) a student's one attempt at a test; returns the questions without answers.
+create or replace function public.start_test(p_test uuid) returns json
+language plpgsql security definer set search_path = public as $$
+declare t record; a record; v_end timestamptz;
+begin
+  select * into t from public.tests where id = p_test;
+  if not found or not public.can_see_subject(t.subject_id) then raise exception 'not-allowed' using errcode = '42501'; end if;
+  if now() < t.opens_at then raise exception 'not-open-yet' using errcode = 'P0001'; end if;
+  select * into a from public.test_attempts where test_id = p_test and student_id = auth.uid();
+  if found and a.submitted_at is not null then raise exception 'already-done' using errcode = 'P0001'; end if;
+  if not found then
+    if now() >= t.closes_at then raise exception 'closed' using errcode = 'P0001'; end if;
+    if not exists (select 1 from public.test_questions where test_id = p_test) then raise exception 'no-questions' using errcode = 'P0001'; end if;
+    insert into public.test_attempts (test_id, class_id, student_id) values (p_test, t.class_id, auth.uid()) returning * into a;
+  end if;
+  v_end := least(t.closes_at, a.started_at + make_interval(mins => t.duration_min));
+  if now() > v_end then raise exception 'time-over' using errcode = 'P0001'; end if;
+  return json_build_object('title', t.title, 'instructions', t.instructions, 'ends_at', v_end,
+    'questions', coalesce((select json_agg(json_build_object('id', q.id, 'question', q.question, 'options', q.options) order by q.position, q.created_at)
+                           from public.test_questions q where q.test_id = p_test), '[]'::json));
+end $$;
+
+create or replace function public.submit_test(p_test uuid, p_answers jsonb) returns json
+language plpgsql security definer set search_path = public as $$
+declare t record; a record; v_end timestamptz; v_total int; v_correct int;
+begin
+  select * into t from public.tests where id = p_test;
+  if not found or not public.can_see_subject(t.subject_id) then raise exception 'not-allowed' using errcode = '42501'; end if;
+  select * into a from public.test_attempts where test_id = p_test and student_id = auth.uid();
+  if not found then raise exception 'not-started' using errcode = 'P0001'; end if;
+  if a.submitted_at is not null then raise exception 'already-done' using errcode = 'P0001'; end if;
+  v_end := least(t.closes_at, a.started_at + make_interval(mins => t.duration_min));
+  if now() > v_end + interval '90 seconds' then raise exception 'time-over' using errcode = 'P0001'; end if;
+  select count(*), count(*) filter (where (p_answers ->> q.id::text) ~ '^[0-4]$' and (p_answers ->> q.id::text)::int = q.answer)
+    into v_total, v_correct from public.test_questions q where q.test_id = p_test;
+  update public.test_attempts set submitted_at = now(), correct = v_correct, total = v_total where id = a.id;
+  return json_build_object('correct', v_correct, 'total', v_total);
+end $$;
+
 -- ---------- 6.8 Row Level Security ----------
 alter table public.accounts            enable row level security;
 alter table public.organizations       enable row level security;
@@ -1061,11 +1246,17 @@ alter table public.subject_students    enable row level security;
 alter table public.topic_progress      enable row level security;
 alter table public.attendance_sessions enable row level security;
 alter table public.attendance_records  enable row level security;
+alter table public.topic_questions     enable row level security;
+alter table public.topic_quiz_attempts enable row level security;
+alter table public.tests               enable row level security;
+alter table public.test_questions      enable row level security;
+alter table public.test_attempts       enable row level security;
 
 do $$ declare r record; begin
   for r in select schemaname, tablename, policyname from pg_policies
            where schemaname = 'public' and tablename in ('accounts','organizations','org_members','org_invites','org_announcements','classes',
-             'class_teachers','class_members','class_subjects','class_topics','subject_students','topic_progress','attendance_sessions','attendance_records')
+             'class_teachers','class_members','class_subjects','class_topics','subject_students','topic_progress','attendance_sessions','attendance_records',
+             'topic_questions','topic_quiz_attempts','tests','test_questions','test_attempts')
   loop execute format('drop policy %I on %I.%I', r.policyname, r.schemaname, r.tablename); end loop;
 end $$;
 
@@ -1154,10 +1345,28 @@ create policy "records: insert" on public.attendance_records for insert to authe
 create policy "records: update" on public.attendance_records for update to authenticated using (public.can_mark_session(session_id)) with check (public.can_mark_session(session_id));
 create policy "records: delete" on public.attendance_records for delete to authenticated using (public.can_mark_session(session_id));
 
+-- Quizzes and tests: only the teacher of the subject writes; students read questions only through the functions above.
+create policy "tq: read"   on public.topic_questions for select to authenticated using (public.teaches_topic(topic_id));
+create policy "tq: add"    on public.topic_questions for insert to authenticated with check (public.teaches_topic(topic_id));
+create policy "tq: edit"   on public.topic_questions for update to authenticated using (public.teaches_topic(topic_id)) with check (public.teaches_topic(topic_id));
+create policy "tq: remove" on public.topic_questions for delete to authenticated using (public.teaches_topic(topic_id));
+create policy "tqa: read"  on public.topic_quiz_attempts for select to authenticated using (student_id = (select auth.uid())
+  or (public.teaches_topic(topic_id) and exists (select 1 from public.class_members m where m.class_id = topic_quiz_attempts.class_id and m.student_id = topic_quiz_attempts.student_id)));
+create policy "tests: read"   on public.tests for select to authenticated using (public.teaches_subject(subject_id) or public.can_see_subject(subject_id));
+create policy "tests: add"    on public.tests for insert to authenticated with check (public.teaches_subject(subject_id));
+create policy "tests: edit"   on public.tests for update to authenticated using (public.teaches_subject(subject_id)) with check (public.teaches_subject(subject_id));
+create policy "tests: remove" on public.tests for delete to authenticated using (public.teaches_subject(subject_id));
+create policy "testq: read"   on public.test_questions for select to authenticated using (public.teaches_test(test_id));
+create policy "testq: add"    on public.test_questions for insert to authenticated with check (public.test_editable(test_id));
+create policy "testq: edit"   on public.test_questions for update to authenticated using (public.test_editable(test_id)) with check (public.test_editable(test_id));
+create policy "testq: remove" on public.test_questions for delete to authenticated using (public.test_editable(test_id));
+create policy "testa: read"   on public.test_attempts for select to authenticated using (student_id = (select auth.uid()) or public.teaches_test(test_id));
+
 -- ---------- 6.9 Grants ----------
 revoke all on public.accounts, public.organizations, public.org_members, public.org_invites, public.org_announcements, public.classes,
   public.class_teachers, public.class_members, public.class_subjects, public.class_topics, public.subject_students,
-  public.topic_progress, public.attendance_sessions, public.attendance_records from anon, authenticated;
+  public.topic_progress, public.attendance_sessions, public.attendance_records,
+  public.topic_questions, public.topic_quiz_attempts, public.tests, public.test_questions, public.test_attempts from anon, authenticated;
 
 grant select on public.accounts to authenticated;
 grant update (display_name, institution) on public.accounts to authenticated;
@@ -1177,6 +1386,10 @@ grant select, delete on public.class_members to authenticated;
 grant update (roll_number) on public.class_members to authenticated;
 grant select, insert, update, delete on public.class_subjects, public.class_topics, public.attendance_sessions, public.attendance_records to authenticated;
 grant select, insert, delete on public.subject_students, public.topic_progress to authenticated;
+grant select, insert, update, delete on public.topic_questions, public.test_questions to authenticated;
+grant select on public.topic_quiz_attempts, public.test_attempts to authenticated;
+grant select, insert, delete on public.tests to authenticated;
+grant update (title, instructions, opens_at, closes_at, duration_min) on public.tests to authenticated;
 
 do $$ declare f text; begin
   foreach f in array array[
@@ -1185,7 +1398,7 @@ do $$ declare f text; begin
     'add_person_by_email(uuid,text,text,text)','my_family_code()','regenerate_family_code()','unlink_parent(uuid)','link_child(text,text)','unlink_child(uuid)','my_children()','child_overview(uuid)','add_coteacher(uuid,uuid)','class_staff(uuid)','my_role()','is_org_admin(uuid)',
     'org_active(uuid,uuid)','org_role_of(uuid,uuid)','class_ok_for(uuid,uuid)','is_class_teacher(uuid)','is_class_staff(uuid)',
     'is_class_member(uuid)','is_class_admin(uuid)','can_see_account(uuid)','teaches_subject(uuid)','teaches_topic(uuid)',
-    'can_see_subject(uuid)','can_see_topic(uuid)','can_mark(uuid,uuid)','can_mark_session(uuid)','can_manage_roster(uuid)']
+    'can_see_subject(uuid)','can_see_topic(uuid)','can_mark(uuid,uuid)','can_mark_session(uuid)','can_manage_roster(uuid)','teaches_test(uuid)','test_editable(uuid)','topic_quiz(uuid)','submit_topic_quiz(uuid,jsonb)','record_ai_quiz(uuid,integer,integer)','start_test(uuid)','submit_test(uuid,jsonb)']
   loop
     execute format('revoke execute on function public.%s from public, anon', f);
     execute format('grant execute on function public.%s to authenticated', f);

@@ -1,4 +1,5 @@
 import { store } from '../store/store.js';
+import { AI } from '../ai/assistant.js';
 
 /* ================= CLASSROOM DATA (teachers, students, classes, subjects, topics, attendance) =================
    Everything here talks straight to Supabase. The database's Row Level Security decides who may see or change
@@ -36,6 +37,12 @@ const nice={
   'already-following':'You already follow this child.',
   'too-many-children':'You can follow up to 8 children.',
   'not-your-child':'You do not follow this child.',
+  'no-questions':'There are no questions yet.',
+  'not-open-yet':'This test has not opened yet.',
+  'already-done':'You have already handed in this test.',
+  'closed':'This test is closed.',
+  'time-over':'Your time for this test is over.',
+  'not-started':'You have not started this test.',
 };
 function fail(error){
   const m=String((error&&error.message)||'');
@@ -117,14 +124,51 @@ const Classroom={
     if(add.length)ok(await sb().from('subject_students').insert(add.map(student_id=>({subject_id:subjectId,class_id:classId,student_id}))));
   },
   async deleteSubject(id){ok(await sb().from('class_subjects').delete().eq('id',id));},
-  async addTopic(classId,subjectId,f,position){return ok(await sb().from('class_topics').insert({class_id:classId,subject_id:subjectId,title:f.title.trim(),content:f.content||'',resource_url:(f.resource_url||'').trim(),position:position||0}).select('*').single());},
-  async updateTopic(id,f){return ok(await sb().from('class_topics').update({title:f.title.trim(),content:f.content||'',resource_url:(f.resource_url||'').trim()}).eq('id',id).select('*').single());},
+  async addTopic(classId,subjectId,f,position){return ok(await sb().from('class_topics').insert({class_id:classId,subject_id:subjectId,title:f.title.trim(),content:f.content||'',resource_url:(f.resource_url||'').trim(),resources:f.resources||[],position:position||0}).select('*').single());},
+  async updateTopic(id,f){return ok(await sb().from('class_topics').update({title:f.title.trim(),content:f.content||'',resource_url:(f.resource_url||'').trim(),resources:f.resources||[]}).eq('id',id).select('*').single());},
   async deleteTopic(id){ok(await sb().from('class_topics').delete().eq('id',id));},
 
   /* ---- topic progress (a student marks a topic as learned) ---- */
   async progress(classId){return ok(await sb().from('topic_progress').select('topic_id,student_id,done_at').eq('class_id',classId))||[];},
   async markDone(classId,topicId){const{error}=await sb().from('topic_progress').insert({class_id:classId,topic_id:topicId});if(error&&error.code!=='23505')throw fail(error);},
   async unmarkDone(topicId){ok(await sb().from('topic_progress').delete().eq('topic_id',topicId).eq('student_id',store.uid));},
+
+  /* ---- topic quizzes (the topic's teacher writes questions; 70% or more counts as learned) ---- */
+  async questions(topicId){return (ok(await sb().from('topic_questions').select('*').eq('topic_id',topicId))||[]).sort(by('position'));},
+  async questionCounts(classId){const rows=ok(await sb().from('topic_questions').select('topic_id').eq('class_id',classId))||[];const m={};rows.forEach(r=>{m[r.topic_id]=(m[r.topic_id]||0)+1;});return m;},
+  async saveQuestion(classId,topicId,q,position){
+    const row={question:q.question.trim(),options:q.options.map(o=>o.trim()),answer:q.answer,explanation:(q.explanation||'').trim()};
+    if(q.id)return ok(await sb().from('topic_questions').update(row).eq('id',q.id).select('*').single());
+    return ok(await sb().from('topic_questions').insert({...row,class_id:classId,topic_id:topicId,position:position||0}).select('*').single());},
+  async deleteQuestion(id){ok(await sb().from('topic_questions').delete().eq('id',id));},
+  async quiz(topicId){return ok(await sb().rpc('topic_quiz',{p_topic:topicId}))||[];},
+  async submitQuiz(topicId,answers){return ok(await sb().rpc('submit_topic_quiz',{p_topic:topicId,p_answers:answers}));},
+  async recordAiQuiz(topicId,correct,total){return ok(await sb().rpc('record_ai_quiz',{p_topic:topicId,p_correct:correct,p_total:total}));},
+  // The student's own AI writes a quiz from the lesson (their own key; the school can switch the AI off).
+  async aiQuiz(topic,count=5){
+    const text=(topic.title+'\n\n'+(topic.content||'')).trim();
+    const parts=[];for(let i=0;i<text.length&&parts.length<14;i+=2000)parts.push({page:parts.length+1,content:text.slice(i,i+2000)});
+    const res=await AI.call('/api/ai/chat',{mode:'quiz',count,messages:[{role:'user',content:'Write the quiz now.'}],context_chunks:parts});
+    return res.questions||[];},
+  async quizAttempts(classId){return ok(await sb().from('topic_quiz_attempts').select('topic_id,student_id,score,correct,total,source,created_at').eq('class_id',classId).order('created_at',{ascending:false}))||[];},
+
+  /* ---- special tests (open at a set time, time limit, one attempt) ---- */
+  async tests(classId){return ok(await sb().from('tests').select('*').eq('class_id',classId).order('opens_at',{ascending:true}))||[];},
+  async saveTest(classId,f){
+    const row={title:f.title.trim(),instructions:(f.instructions||'').trim(),opens_at:new Date(f.opens_at).toISOString(),closes_at:new Date(f.closes_at).toISOString(),duration_min:f.duration_min};
+    if(f.id)return ok(await sb().from('tests').update(row).eq('id',f.id).select('*').single());
+    return ok(await sb().from('tests').insert({...row,class_id:classId,subject_id:f.subject_id}).select('*').single());},
+  async deleteTest(id){ok(await sb().from('tests').delete().eq('id',id));},
+  async testQuestions(testId){return (ok(await sb().from('test_questions').select('*').eq('test_id',testId))||[]).sort(by('position'));},
+  async saveTestQuestion(testId,q,position){
+    const row={question:q.question.trim(),options:q.options.map(o=>o.trim()),answer:q.answer};
+    if(q.id)return ok(await sb().from('test_questions').update(row).eq('id',q.id).select('*').single());
+    return ok(await sb().from('test_questions').insert({...row,test_id:testId,position:position||0}).select('*').single());},
+  async deleteTestQuestion(id){ok(await sb().from('test_questions').delete().eq('id',id));},
+  async testQuestionCounts(ids){const rows=ok(await sb().from('test_questions').select('test_id').in('test_id',ids))||[];const m={};rows.forEach(r=>{m[r.test_id]=(m[r.test_id]||0)+1;});return m;},
+  async testAttempts(classId){return ok(await sb().from('test_attempts').select('test_id,student_id,started_at,submitted_at,correct,total').eq('class_id',classId))||[];},
+  async startTest(testId){return ok(await sb().rpc('start_test',{p_test:testId}));},
+  async submitTest(testId,answers){return ok(await sb().rpc('submit_test',{p_test:testId,p_answers:answers}));},
 
   /* ---- attendance ---- */
   async sessions(classId){return ok(await sb().from('attendance_sessions').select('id,class_id,subject_id,session_date,note').eq('class_id',classId).order('session_date',{ascending:false}))||[];},

@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as ReactDOM from 'react-dom';
 import { LIB, SUBJECT_DEFS } from '../data/library.js';
 import { Sound } from '../lib/sound.js';
+import { levelText } from '../lib/levels.js';
 import { PALETTE, cls, dayKey, dueInfo, fmtRel, hexA } from '../lib/utils.js';
 import { store } from '../store/store.js';
 import { Icon } from '../ui/Icon.jsx';
@@ -176,7 +177,7 @@ function SidebarContent({onNavigate}){
       </div>)}
     </nav>
     <div className="px-4 py-4 border-t border-line flex items-center gap-2.5">
-      <Avatar profile={profile} size={30}/><div className="min-w-0 flex-1"><div className="text-xs font-semibold truncate">{profile?.name}</div><div className="text-[10px] text-mut truncate">{role==='teacher'?'Teacher':role==='school'?'School account':role==='parent'?'Parent':profile?.demo?'Demo workspace':'Semester '+profile?.semester}</div></div>
+      <Avatar profile={profile} size={30}/><div className="min-w-0 flex-1"><div className="text-xs font-semibold truncate">{profile?.name}</div><div className="text-[10px] text-mut truncate">{role==='teacher'?'Teacher':role==='school'?'School account':role==='parent'?'Parent':profile?.demo?'Demo workspace':levelText(profile?.degree,profile?.semester)}</div></div>
     </div>
   </div>;
 }

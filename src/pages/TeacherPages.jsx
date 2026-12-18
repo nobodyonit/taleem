@@ -8,6 +8,8 @@ import { Btn, Chip, Empty, Field, IBtn, Modal, PageHead, Seg, Toggle, useApp } f
 import { Sound } from '../lib/sound.js';
 import { SettingsSection } from './Settings.jsx';
 import { AddStudentsBar, MySchoolSection, SchoolNewsStrip, StaffPanel } from '../school/ui.jsx';
+import { QuestionEditor } from '../classroom/quiz.jsx';
+import { TestsTab } from '../classroom/tests.jsx';
 
 /* ================= TEACHER SIDE (classes, subjects & topics, students, attendance) — no AI key needed ================= */
 const queryId=(route)=>{const m=/[?&]id=([0-9a-f-]{36})/i.exec(route.full||'');return m?m[1]:null;};
@@ -114,27 +116,38 @@ function SubjectModal({open,onClose,klass,existing,count,onSaved,members,assigne
     </div></Modal>;
 }
 function TopicModal({open,onClose,classId,subject,existing,count,onSaved}){
-  const{toast}=useApp();const[f,setF]=useState({title:'',content:'',resource_url:''});const[err,setErr]=useState({});const[busy,setBusy]=useState(false);
-  useEffect(()=>{if(open){setF(existing?{title:existing.title,content:existing.content||'',resource_url:existing.resource_url||''}:{title:'',content:'',resource_url:''});setErr({});}},[open,existing]);
+  const{toast}=useApp();const[f,setF]=useState({title:'',content:'',resources:[]});const[err,setErr]=useState({});const[busy,setBusy]=useState(false);
+  useEffect(()=>{if(open){const res=existing?[...(existing.resources||[])]:[];
+    if(existing&&existing.resource_url&&!res.some(r=>r.url===existing.resource_url))res.unshift({title:'Extra material',url:existing.resource_url});
+    setF(existing?{title:existing.title,content:existing.content||'',resources:res}:{title:'',content:'',resources:[]});setErr({});}},[open,existing]);
+  const setRes=(i,k,v)=>setF(x=>({...x,resources:x.resources.map((r,j)=>j===i?{...r,[k]:v}:r)}));
   const save=async()=>{const e={};if(!f.title.trim())e.title='Give the topic a title.';
-    if(f.resource_url.trim()&&!safeUrl(f.resource_url.trim()))e.url='Use a full link starting with https://';
+    const links=f.resources.filter(r=>r.url.trim()||r.title.trim());
+    if(links.some(r=>!safeUrl(r.url.trim())))e.url='Every document needs a full link starting with https://';
     if(Object.keys(e).length){setErr(e);return;}setBusy(true);
-    try{if(existing)await Classroom.updateTopic(existing.id,f);else await Classroom.addTopic(classId,subject.id,f,count);toast(existing?'Topic updated.':'Topic published — your students can learn it now.','success');onSaved();onClose();}
+    try{const body={...f,resource_url:'',resources:links.map(r=>({title:(r.title.trim()||'Document').slice(0,80),url:safeUrl(r.url.trim())}))};
+    if(existing)await Classroom.updateTopic(existing.id,body);else await Classroom.addTopic(classId,subject.id,body,count);toast(existing?'Topic updated.':'Topic published — your students can learn it now.','success');onSaved();onClose();}
     catch(ex){setErr({title:ex.detail||ex.message});}setBusy(false);};
   return <Modal open={open} onClose={onClose} width="max-w-2xl" title={(existing?'Edit topic':'New topic')+(subject?' · '+subject.name:'')} footer={<><Btn variant="ghost" onClick={onClose}>Cancel</Btn><Btn variant="p" icon="check" loading={busy} onClick={save}>{existing?'Save changes':'Publish topic'}</Btn></>}>
     <div className="space-y-4">
       <Field label="Topic title" error={err.title}><input className={cls('inp',err.title&&'inp-err')} value={f.title} maxLength={120} onChange={e=>setF(x=>({...x,title:e.target.value}))} placeholder="e.g. Newton’s laws of motion" autoFocus aria-label="Topic title"/></Field>
       <Field label="Lesson" hint="Write the lesson here. You can use # headings, - bullet lists, 1. numbered lists, **bold** and ``` code blocks. Students can also ask the AI about it.">
         <textarea className="inp min-h-[220px] font-mono text-[13px]" value={f.content} maxLength={60000} onChange={e=>setF(x=>({...x,content:e.target.value}))} placeholder={'# Newton’s first law\nAn object keeps its motion unless a force acts on it.\n- Inertia\n- Net force'} aria-label="Lesson text"/></Field>
-      <Field label="Extra link (optional)" error={err.url}><input className={cls('inp',err.url&&'inp-err')} value={f.resource_url} maxLength={500} onChange={e=>setF(x=>({...x,resource_url:e.target.value}))} placeholder="https://…" aria-label="Extra link"/></Field>
+      <div role="group" aria-label="Documents and links"><span className="block text-xs font-semibold text-mut mb-1.5">Documents and links (optional)</span>
+        <div className="space-y-2">{f.resources.map((r,i)=><div key={i} className="flex gap-2 items-center" data-testid="res-row">
+          <input className="inp w-40 shrink-0" maxLength={80} value={r.title} onChange={e=>setRes(i,'title',e.target.value)} placeholder="Name, e.g. Notes" aria-label={'Document name '+(i+1)}/>
+          <input className={cls('inp flex-1 min-w-0',err.url&&'inp-err')} maxLength={450} value={r.url} onChange={e=>setRes(i,'url',e.target.value)} placeholder="https://…" aria-label={'Document link '+(i+1)}/>
+          <IBtn icon="trash" label={'Remove document '+(i+1)} size={13} onClick={()=>setF(x=>({...x,resources:x.resources.filter((_,j)=>j!==i)}))}/></div>)}
+          {f.resources.length<8&&<Btn size="sm" variant="s" icon="plus" onClick={()=>setF(x=>({...x,resources:[...x.resources,{title:'',url:''}]}))}>Add a document link</Btn>}</div>{err.url&&<span className="flex items-center gap-1 text-xs mt-1.5" style={{color:'var(--coral-t)'}}><Icon name="warn" size={12}/>{err.url}</span>}
+        <span className="block text-[11px] text-mut mt-1.5">Documents are not stored in Taleem Nest. Keep them in Google Drive, OneDrive or Dropbox, set sharing to “anyone with the link can view”, and paste the link here.</span></div>
     </div></Modal>;
 }
 function ContentTab({cls:klass}){
   const{toast}=useApp();const ct=isCT(klass);
-  const{data,loading,error,reload}=useAsync(async()=>{const[subjects,topics,progress,members,assign]=await Promise.all([Classroom.subjects(klass.id),Classroom.topics(klass.id),Classroom.progress(klass.id),Classroom.members(klass.id),Classroom.subjectStudents(klass.id)]);return{subjects,topics,progress,members,assign};},[klass.id]);
-  const[subjModal,setSubjModal]=useState(null);const[topicModal,setTopicModal]=useState(null);const[confirm,setConfirm]=useState(null);const[preview,setPreview]=useState(null);
+  const{data,loading,error,reload}=useAsync(async()=>{const[subjects,topics,progress,members,assign,qcount]=await Promise.all([Classroom.subjects(klass.id),Classroom.topics(klass.id),Classroom.progress(klass.id),Classroom.members(klass.id),Classroom.subjectStudents(klass.id),Classroom.questionCounts(klass.id)]);return{subjects,topics,progress,members,assign,qcount};},[klass.id]);
+  const[subjModal,setSubjModal]=useState(null);const[quizFor,setQuizFor]=useState(null);const[topicModal,setTopicModal]=useState(null);const[confirm,setConfirm]=useState(null);const[preview,setPreview]=useState(null);
   if(loading&&!data)return <ListSkel/>;if(error)return <LoadError error={error} onRetry={reload}/>;
-  const{subjects,topics,progress,members,assign}=data;
+  const{subjects,topics,progress,members,assign,qcount}=data;
   const nameOf=(tid)=>((klass.staff||[]).find(x=>x.teacher_id===tid)||{}).name;
   const audienceOf=(sid)=>{const sub=subjects.find(x=>x.id===sid);return sub&&sub.audience==='selected'?assign.filter(a=>a.subject_id===sid).map(a=>a.student_id):members.map(m=>m.student_id);};
   const del=async()=>{const c=confirm;setConfirm(null);try{if(c.kind==='subject')await Classroom.deleteSubject(c.row.id);else await Classroom.deleteTopic(c.row.id);toast((c.kind==='subject'?'Subject':'Topic')+' deleted.','info');reload(true);}catch(e){toast(e.detail||e.message,'error');}};
@@ -158,11 +171,15 @@ function ContentTab({cls:klass}){
         return <div key={t.id} className="flex items-center gap-2 px-3 py-2 rounded-xl bg-surface2 border border-line text-sm" data-testid="topic-row">
           <button type="button" className="min-w-0 flex-1 text-left font-medium truncate hover:text-violet" onClick={()=>setPreview(t)}>{t.title}</button>
           {mine?<><span className="text-[11px] text-mut shrink-0" title="Students who marked it learned" data-testid="learned">{done}/{aud.length} learned</span>
+            <button type="button" className="text-[11px] font-semibold text-violet hover:underline shrink-0" onClick={()=>setQuizFor(t)} aria-label={'Quiz for '+t.title} data-testid="quiz-btn">Quiz ({qcount[t.id]||0})</button>
             <IBtn icon="pencil" label={'Edit '+t.title} size={13} onClick={()=>setTopicModal({subject:s,existing:t,count:ts.length})}/><IBtn icon="trash" label={'Delete '+t.title} size={13} onClick={()=>setConfirm({kind:'topic',row:t})}/></>
           :<span className="text-[11px] text-mut shrink-0 flex items-center gap-1"><Icon name="lock" size={11}/>progress visible to its teacher</span>}</div>;})}</div>}
     </div>;})}
     <SubjectModal open={!!subjModal} onClose={()=>setSubjModal(null)} klass={klass} existing={subjModal&&subjModal.existing} count={subjects.length} members={members} assigned={subjModal&&subjModal.existing?assign.filter(a=>a.subject_id===subjModal.existing.id).map(a=>a.student_id):[]} onSaved={()=>reload(true)}/>
     <TopicModal open={!!topicModal} onClose={()=>setTopicModal(null)} classId={klass.id} subject={topicModal&&topicModal.subject} existing={topicModal&&topicModal.existing} count={topicModal?topicModal.count:0} onSaved={()=>reload(true)}/>
+    {quizFor&&<QuestionEditor open onClose={()=>setQuizFor(null)} title={'Quiz · '+quizFor.title} explain onChanged={()=>reload(true)}
+      note="Students who score 70% or more count the topic as learned. If you add no questions, a student’s own AI can make a quiz from your lesson."
+      load={()=>Classroom.questions(quizFor.id)} save={(q,pos)=>Classroom.saveQuestion(klass.id,quizFor.id,q,pos)} remove={Classroom.deleteQuestion}/>}
     <Modal open={!!confirm} onClose={()=>setConfirm(null)} title={confirm&&confirm.kind==='subject'?'Delete this subject?':'Delete this topic?'} footer={<><Btn variant="ghost" onClick={()=>setConfirm(null)}>Cancel</Btn><Btn variant="danger" icon="trash" onClick={del}>Delete</Btn></>}>
       <p className="text-sm text-mut">“{confirm&&(confirm.row.name||confirm.row.title)}” will disappear for all students{confirm&&confirm.kind==='subject'?', together with all of its topics':''}. This cannot be undone.</p></Modal>
     <Modal open={!!preview} onClose={()=>setPreview(null)} width="max-w-2xl" title={preview?preview.title:''} footer={<Btn variant="s" onClick={()=>setPreview(null)}>Close</Btn>}>
@@ -170,13 +187,75 @@ function ContentTab({cls:klass}){
   </div>;
 }
 
+/* ---------- who studies what (enrollment) ---------- */
+// Rows are students, columns are the subjects I teach. A ticked box means the student can see that subject.
+function EnrollmentTab({cls:klass}){
+  const{toast}=useApp();
+  const{data,loading,error,reload}=useAsync(async()=>{const[members,subjects,assign]=await Promise.all([Classroom.members(klass.id),Classroom.subjects(klass.id),Classroom.subjectStudents(klass.id)]);return{members,subjects,assign};},[klass.id]);
+  const[busy,setBusy]=useState('');
+  if(loading&&!data)return <ListSkel/>;if(error)return <LoadError error={error} onRetry={reload}/>;
+  const{members,subjects,assign}=data;const cols=subjects.filter(x=>teaches(x,klass));
+  const enrolled=(s,sid)=>s.audience!=='selected'||assign.some(a=>a.subject_id===s.id&&a.student_id===sid);
+  const ids=(s)=>members.filter(m=>enrolled(s,m.student_id)).map(m=>m.student_id);
+  const save=async(s,audience,list,key)=>{setBusy(key);try{await Classroom.setAudience(s.id,klass.id,audience,list);await reload(true);}catch(e){toast(e.detail||e.message,'error');}setBusy('');};
+  const toggle=(s,m)=>{const cur=ids(s);const next=cur.includes(m.student_id)?cur.filter(x=>x!==m.student_id):[...cur,m.student_id];save(s,'selected',next,s.id+m.student_id);};
+  if(!members.length)return <div className="card p-6 text-center text-sm text-mut">No students in this class yet. Add them in the Students tab first, then choose here who studies which subject.</div>;
+  if(!cols.length)return <div className="card p-6 text-center text-sm text-mut">You don’t teach a subject in this class yet. Subjects are added in <b>Subjects &amp; topics</b>; each subject’s own teacher chooses who studies it.</div>;
+  return <div className="space-y-3" data-testid="enrollment">
+    <p className="text-sm text-mut">Tick who studies each subject. A subject set to <b>Whole class</b> is open to everyone; change one box and it becomes <b>Selected students</b>. Only students who are ticked see that subject, and only they count in its progress and attendance.</p>
+    <div className="card overflow-x-auto"><table className="w-full text-sm" style={{minWidth:Math.max(420,220+cols.length*130)}}>
+      <thead><tr className="text-left border-b border-line align-bottom">
+        <th className="px-4 py-3 text-[11px] uppercase tracking-wider text-mut">Student</th>
+        {cols.map(s=><th key={s.id} className="px-3 py-3 text-center"><div className="font-semibold text-sm truncate max-w-[140px] mx-auto">{s.name}</div>
+          <div className="text-[10px] text-mut font-normal mb-1.5" data-testid="enroll-count">{s.audience==='selected'?ids(s).length+' of '+members.length:'Whole class'}</div>
+          <div className="flex gap-1 justify-center">
+            <button type="button" className="text-[10px] font-semibold text-violet hover:underline disabled:opacity-40" disabled={!!busy||s.audience!=='selected'} onClick={()=>save(s,'all',[],'all'+s.id)} aria-label={'Open '+s.name+' to the whole class'}>Everyone</button>
+            <span className="text-mut text-[10px]">·</span>
+            <button type="button" className="text-[10px] font-semibold text-violet hover:underline disabled:opacity-40" disabled={!!busy} onClick={()=>save(s,'selected',[],'none'+s.id)} aria-label={'Remove everyone from '+s.name}>Nobody</button></div></th>)}</tr></thead>
+      <tbody>{members.map(m=><tr key={m.student_id} className="border-b border-line last:border-0" data-testid="enroll-row">
+        <td className="px-4 py-2.5"><span className="font-medium">{m.name}</span>{m.roll_number&&<span className="text-[11px] text-mut ml-2">{m.roll_number}</span>}</td>
+        {cols.map(s=><td key={s.id} className="px-3 py-2.5 text-center"><input type="checkbox" className="w-4 h-4 accent-[#0D8576] cursor-pointer" checked={enrolled(s,m.student_id)} disabled={busy===s.id+m.student_id}
+          onChange={()=>toggle(s,m)} aria-label={m.name+' studies '+s.name}/></td>)}</tr>)}</tbody></table></div>
+  </div>;
+}
+
+/* ---------- one student in detail (only the subjects I teach) ---------- */
+function StudentDetail({m,klass,subjects,topics,progress,sessions,records,assign,quizzes,tests,tattempts,onClose}){
+  const ct=isCT(klass);const target=getTarget();
+  const mine=subjects.filter(x=>teaches(x,klass)&&(x.audience!=='selected'||assign.some(a=>a.subject_id===x.id&&a.student_id===m.student_id)));
+  const doneAt=Object.fromEntries(progress.filter(p=>p.student_id===m.student_id).map(p=>[p.topic_id,p.done_at]));
+  const bestQ=(tid)=>{const a=quizzes.filter(x=>x.topic_id===tid&&x.student_id===m.student_id);return a.length?{best:Math.max(...a.map(x=>x.score)),n:a.length}:null;};
+  const recFor=(pred)=>sessions.filter(pred).map(s=>({s,r:records.find(r=>r.session_id===s.id&&r.student_id===m.student_id)})).filter(x=>x.r);
+  const AttLine=({rows})=>{const st=attendanceStats(rows.map(x=>x.r.status));if(!st.total)return <span className="text-[11px] text-mut">No attendance marked yet</span>;
+    const absent=rows.filter(x=>x.r.status==='absent').slice(0,4);
+    return <span className="text-[11px] flex items-center gap-2 flex-wrap"><b style={{color:pctColor(st.pct,target)}}>{st.pct==null?'—':st.pct+'%'}</b><span className="text-mut">P {st.present} · A {st.absent} · L {st.leave}</span>
+      {absent.length>0&&<span className="text-mut">Absent: {absent.map(x=>fmtDateFull(x.s.session_date)).join(', ')}</span>}</span>;};
+  return <Modal open onClose={onClose} width="max-w-2xl" title={m.name+(m.roll_number?' · '+m.roll_number:'')} footer={<Btn variant="s" onClick={onClose}>Close</Btn>}>
+    <div className="space-y-5" data-testid="student-detail">
+      <p className="text-[11px] text-mut flex items-center gap-1.5"><Icon name="lock" size={11}/>You see only the subjects you teach.</p>
+      {ct&&<div className="rounded-xl border border-line p-3"><div className="text-xs font-bold uppercase tracking-wider text-mut mb-1">Whole-day attendance</div><AttLine rows={recFor(s=>!s.subject_id)}/></div>}
+      {mine.length===0?<p className="text-sm text-mut">This student is not enrolled in any subject you teach. Use the “Who studies what” tab to enroll them.</p>:mine.map(s=>{const ts=topics.filter(t=>t.subject_id===s.id);const done=ts.filter(t=>doneAt[t.id]).length;const col=colorOf(s.color);
+        return <div key={s.id} className="rounded-xl border border-line p-3" data-testid="detail-subject">
+          <div className="flex items-center gap-2 mb-2"><span className="w-2.5 h-6 rounded-full" style={{background:col}}/><span className="font-display font-semibold">{s.name}</span><span className="text-xs text-mut ml-auto">{done} of {ts.length} topics learned</span></div>
+          <div className="h-1.5 rounded-full bg-surface2 overflow-hidden mb-2"><div className="h-full rounded-full" style={{width:(ts.length?Math.round(done/ts.length*100):0)+'%',background:col}}/></div>
+          <div className="space-y-1 mb-2">{ts.length===0?<p className="text-xs text-mut">No topics yet.</p>:ts.map(t=><div key={t.id} className="flex items-center gap-2 text-sm" data-testid="detail-topic">
+            <Icon name={doneAt[t.id]?'checkCircle':'dot'} size={14} style={{color:doneAt[t.id]?'var(--mint-t)':'var(--muted)'}}/><span className={cls('flex-1 truncate',!doneAt[t.id]&&'text-mut')}>{t.title}</span>
+            {(()=>{const q=bestQ(t.id);return q?<span className={cls('text-[11px] font-semibold shrink-0',q.best>=70?'text-mint':'text-amber')} data-testid="detail-quiz" title={q.n+' quiz attempt'+(q.n===1?'':'s')}>Quiz best {q.best}%</span>:null;})()}
+            <span className="text-[11px] text-mut shrink-0">{doneAt[t.id]?'Learned '+fmtRel(doneAt[t.id]):'Not learned yet'}</span></div>)}</div>
+          {(()=>{const ts2=tests.filter(x=>x.subject_id===s.id);return ts2.length?<div className="mb-2 space-y-0.5" data-testid="detail-tests">{ts2.map(x=>{const a=tattempts.find(y=>y.test_id===x.id&&y.student_id===m.student_id);
+            return <div key={x.id} className="flex items-center gap-2 text-xs"><Icon name="timer" size={12} className="text-mut"/><span className="flex-1 truncate">{x.title}</span>
+              <span className="text-mut">{a&&a.submitted_at?a.correct+'/'+a.total+' ('+Math.round(a.correct*100/a.total)+'%)':a?'Did not finish':Date.now()>new Date(x.closes_at).getTime()?'Missed':'Not taken yet'}</span></div>;})}</div>:null;})()}
+          <AttLine rows={recFor(x=>x.subject_id===s.id)}/></div>;})}
+    </div></Modal>;
+}
+
 /* ---------- students ---------- */
 function StudentsTab({cls:klass}){
   const{toast}=useApp();const ct=isCT(klass);
-  const{data,loading,error,reload}=useAsync(async()=>{const[members,topics,progress,sessions,records,subjects,assign]=await Promise.all([Classroom.members(klass.id),Classroom.topics(klass.id),Classroom.progress(klass.id),Classroom.sessions(klass.id),Classroom.records(klass.id),Classroom.subjects(klass.id),Classroom.subjectStudents(klass.id)]);return{members,topics,progress,sessions,records,subjects,assign};},[klass.id]);
-  const[rem,setRem]=useState(null);const target=getTarget();
+  const{data,loading,error,reload}=useAsync(async()=>{const[members,topics,progress,sessions,records,subjects,assign,quizzes,tests,tattempts]=await Promise.all([Classroom.members(klass.id),Classroom.topics(klass.id),Classroom.progress(klass.id),Classroom.sessions(klass.id),Classroom.records(klass.id),Classroom.subjects(klass.id),Classroom.subjectStudents(klass.id),Classroom.quizAttempts(klass.id),Classroom.tests(klass.id),Classroom.testAttempts(klass.id)]);return{members,topics,progress,sessions,records,subjects,assign,quizzes,tests,tattempts};},[klass.id]);
+  const[rem,setRem]=useState(null);const[detail,setDetail]=useState(null);const target=getTarget();
   if(loading&&!data)return <ListSkel/>;if(error)return <LoadError error={error} onRetry={reload}/>;
-  const{members,topics,progress,records,subjects,assign}=data;
+  const{members,topics,progress,sessions,records,subjects,assign,quizzes,tests,tattempts}=data;
   const myS=subjects.filter(x=>teaches(x,klass));
   // Topics of the subjects I teach that this student can see.
   const myTopics=(sid)=>{const open=new Set(myS.filter(x=>x.audience!=='selected'||assign.some(a=>a.subject_id===x.id&&a.student_id===sid)).map(x=>x.id));return topics.filter(t=>open.has(t.subject_id));};
@@ -192,11 +271,12 @@ function StudentsTab({cls:klass}){
       <tbody>{members.map(m=>{const vt=myTopics(m.student_id);const vtIds=new Set(vt.map(t=>t.id));const done=progress.filter(p=>p.student_id===m.student_id&&vtIds.has(p.topic_id)).length;const st=attendanceStats(records.filter(r=>r.student_id===m.student_id).map(r=>r.status));
         return <tr key={m.student_id} className="border-b border-line last:border-0" data-testid="student-row">
           <td className="px-4 py-2.5">{ct?<input className="inp !py-1 !text-xs w-24" defaultValue={m.roll_number} placeholder="—" aria-label={'Roll number for '+m.name} onBlur={e=>saveRoll(m,e.target.value.trim())}/>:<span className="text-xs text-mut">{m.roll_number||'—'}</span>}</td>
-          <td className="px-4 py-2.5 font-medium">{m.name}</td><td className="px-4 py-2.5 text-mut text-xs">{fmtRel(m.joined_at)}</td>
+          <td className="px-4 py-2.5 font-medium"><button type="button" className="text-left hover:text-violet hover:underline focus-ring rounded" onClick={()=>setDetail(m)} aria-label={'See details for '+m.name} data-testid="student-name">{m.name}</button></td><td className="px-4 py-2.5 text-mut text-xs">{fmtRel(m.joined_at)}</td>
           <td className="px-4 py-2.5 text-xs">{myS.length?done+'/'+vt.length:'—'}</td>
           <td className="px-4 py-2.5 text-xs font-semibold" style={{color:pctColor(st.pct,target)}}>{st.pct==null?'—':st.pct+'%'}</td>
           {ct&&<td className="px-2 py-2.5"><IBtn icon="trash" label={'Remove '+m.name} size={14} onClick={()=>setRem(m)}/></td>}</tr>;})}</tbody></table>
       <p className="text-[11px] text-mut px-4 py-2 border-t border-line flex items-center gap-1.5"><Icon name="lock" size={11}/>You see progress and attendance only for what you teach. Other subjects belong to their own teachers.</p></div>}
+    {detail&&<StudentDetail m={detail} klass={klass} subjects={subjects} topics={topics} progress={progress} sessions={sessions} records={records} assign={assign} quizzes={quizzes} tests={tests} tattempts={tattempts} onClose={()=>setDetail(null)}/>}
     <Modal open={!!rem} onClose={()=>setRem(null)} title="Remove this student?" footer={<><Btn variant="ghost" onClick={()=>setRem(null)}>Cancel</Btn><Btn variant="danger" icon="trash" onClick={removeIt}>Remove</Btn></>}>
       <p className="text-sm text-mut">{rem&&rem.name} will leave this class and lose access to its subjects. Their attendance marks for this class are deleted too.</p></Modal>
   </div>;
@@ -291,8 +371,8 @@ function TeacherClass(){
     <button className="text-xs text-mut hover:text-ink mb-2 flex items-center gap-1" onClick={()=>nav('/app/classes')}><Icon name="arrowR" size={11} style={{transform:'rotate(180deg)'}}/>All classes</button>
     <PageHead title={klass.name+(klass.section?' · '+klass.section:'')} sub={[klass.teacher_name?'Class teacher: '+(klass.teacher_id===store.uid?'you':klass.teacher_name):'No class teacher yet',klass.academic_year].filter(Boolean).join(' · ')}
       actions={ct?<><CodeBadge code={klass.join_code}/><Btn size="sm" variant="ghost" icon="refresh" loading={busy} onClick={regen}>New code</Btn><IBtn icon="pencil" label="Edit class" onClick={()=>setEdit(true)}/><IBtn icon="trash" label="Delete class" onClick={()=>setDel(true)}/></>:<PartChip part={klass.my_part}/>}/>
-    <div className="mb-5 overflow-x-auto"><Seg options={[{value:'content',label:'Subjects & topics',icon:'book'},{value:'students',label:'Students',icon:'user'},{value:'teachers',label:'Teachers',icon:'library'},{value:'attendance',label:'Attendance',icon:'checkCircle'},{value:'report',label:'Report',icon:'bars'}]} value={tab} onChange={setTab}/></div>
-    {tab==='content'&&<ContentTab cls={klass}/>}{tab==='students'&&<StudentsTab cls={klass}/>}{tab==='teachers'&&<StaffPanel klass={klass} canManage={ct} onChange={()=>reload(true)}/>}{tab==='attendance'&&<AttendanceTab cls={klass}/>}{tab==='report'&&<ReportTab cls={klass}/>}
+    <div className="mb-5 overflow-x-auto"><Seg options={[{value:'content',label:'Subjects & topics',icon:'book'},{value:'students',label:'Students',icon:'user'},{value:'enroll',label:'Who studies what',icon:'layers'},{value:'teachers',label:'Teachers',icon:'library'},{value:'tests',label:'Tests',icon:'timer'},{value:'attendance',label:'Attendance',icon:'checkCircle'},{value:'report',label:'Report',icon:'bars'}]} value={tab} onChange={setTab}/></div>
+    {tab==='content'&&<ContentTab cls={klass}/>}{tab==='students'&&<StudentsTab cls={klass}/>}{tab==='enroll'&&<EnrollmentTab cls={klass}/>}{tab==='teachers'&&<StaffPanel klass={klass} canManage={ct} onChange={()=>reload(true)}/>}{tab==='tests'&&<TestsTab cls={klass}/>}{tab==='attendance'&&<AttendanceTab cls={klass}/>}{tab==='report'&&<ReportTab cls={klass}/>}
     <ClassModal open={edit} onClose={()=>setEdit(false)} existing={klass} onSaved={()=>reload(true)}/>
     <Modal open={del} onClose={()=>setDel(false)} title="Delete this class?" footer={<><Btn variant="ghost" onClick={()=>setDel(false)}>Cancel</Btn><Btn variant="danger" icon="trash" loading={busy} onClick={remove}>Delete class</Btn></>}>
       <p className="text-sm text-mut">“{klass.name}” and everything in it (subjects, topics, students’ membership and all attendance) will be deleted for good. Students will lose access immediately.</p></Modal>

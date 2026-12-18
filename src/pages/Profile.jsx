@@ -2,6 +2,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Avatar } from '../app/Shell.jsx';
 import { PALETTE, clamp, cls, fmtDateFull } from '../lib/utils.js';
 import { useStreak } from './Dashboard.jsx';
+import { PROGRAMMES, clampLevel, levelText } from '../lib/levels.js';
+import { LevelStepper } from '../ui/LevelStepper.jsx';
 import { store } from '../store/store.js';
 import { Icon } from '../ui/Icon.jsx';
 import { Btn, Chip, Field, PageHead, Skel, useApp, useRows } from '../ui/primitives.jsx';
@@ -40,7 +42,7 @@ function ProfilePage(){
         </div>
         <div className="flex-1 min-w-[200px]">
           <h2 className="font-display font-bold text-xl">{profile.name}</h2>
-          <p className="text-sm text-mut">{profile.degree}{profile.semester?' · Semester '+profile.semester:''}</p>
+          <p className="text-sm text-mut">{profile.degree}{profile.semester?' · '+levelText(profile.degree,profile.semester):''}</p>
           <p className="text-xs text-mut mt-0.5">{profile.university}</p>
           {profile.demo&&<Chip color="amber" className="mt-2"><Icon name="sparkles" size={10}/>Demo identity</Chip>}
         </div>
@@ -53,13 +55,10 @@ function ProfilePage(){
     <div className="card p-6 space-y-4">
       <div className="grid sm:grid-cols-2 gap-4">
         <Field label="Full name"><input className="inp" value={form.name} onChange={e=>setForm(f=>({...f,name:e.target.value}))}/></Field>
-        <Field label="University"><input className="inp" value={form.university} onChange={e=>setForm(f=>({...f,university:e.target.value}))}/></Field>
-        <Field label="Degree"><select className="inp" value={form.degree} onChange={e=>setForm(f=>({...f,degree:e.target.value}))}>
-          {['BS Computer Science','BS Software Engineering','BS Mathematics','BS Physics','BS Electrical Engineering','BBA','Other'].map(d=><option key={d}>{d}</option>)}</select></Field>
-        <Field label="Semester"><div className="flex items-center gap-2">
-          <Btn variant="s" icon="minus" onClick={()=>setForm(f=>({...f,semester:clamp(f.semester-1,1,12)}))} aria-label="Decrease semester"/>
-          <span className="font-display font-bold text-lg w-8 text-center">{form.semester}</span>
-          <Btn variant="s" icon="plus" onClick={()=>setForm(f=>({...f,semester:clamp(f.semester+1,1,12)}))} aria-label="Increase semester"/></div></Field>
+        <Field label="School / college / university"><input className="inp" value={form.university} onChange={e=>setForm(f=>({...f,university:e.target.value}))}/></Field>
+        <Field label="What you study"><select className="inp" value={form.degree} onChange={e=>{const d=e.target.value;setForm(f=>({...f,degree:d,semester:clampLevel(d,f.semester)}));}} aria-label="Programme">
+          {[...(PROGRAMMES.includes(form.degree)||!form.degree?[]:[form.degree]),...PROGRAMMES].map(d=><option key={d}>{d}</option>)}</select></Field>
+        <LevelStepper degree={form.degree} value={form.semester} onChange={v=>setForm(f=>({...f,semester:v}))} size="lg"/>
       </div>
       <Field label="Learning style"><div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
         {[{v:'Visual',icon:'eye'},{v:'Auditory',icon:'headphones'},{v:'Reading',icon:'bookOpen'},{v:'Kinesthetic',icon:'move'}].map(s=>

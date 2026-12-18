@@ -7,6 +7,8 @@ import { store } from '../store/store.js';
 import { Icon } from '../ui/Icon.jsx';
 import { Btn, Chip, Empty, Field, Modal, PageHead, Seg, useApp } from '../ui/primitives.jsx';
 import { SchoolNewsStrip } from '../school/ui.jsx';
+import { TopicQuiz } from '../classroom/quiz.jsx';
+import { StudentTests } from '../classroom/tests.jsx';
 
 /* ================= STUDENT SIDE OF THE CLASSROOM (join a class, learn the teacher's topics, see my attendance) ================= */
 const queryId=(route)=>{const m=/[?&]id=([0-9a-f-]{36})/i.exec(route.full||'');return m?m[1]:null;};
@@ -15,7 +17,8 @@ const isNew=(t)=>Date.now()-new Date(t.created_at).getTime()<3*86400000;
 
 /* ---------- my classes ---------- */
 function StudentClasses(){
-  const{nav,toast,intent,clearIntent}=useApp();
+  const{nav,toast,intent,clearIntent,orgs}=useApp();
+  const inSchool=(orgs||[]).find(o=>o.my_role==='student'&&o.status==='active');
   const{data,loading,error,reload}=useAsync(async()=>{
     const classes=await Classroom.classes();
     const sb=store.sb;let topics=[],prog=[],recs=[];
@@ -37,7 +40,7 @@ function StudentClasses(){
       <Field label="Roll number (optional)"><input className="inp w-40" value={roll} maxLength={30} onChange={e=>setRoll(e.target.value)} placeholder="e.g. 21-CS-014" aria-label="Roll number"/></Field>
       <Btn variant="p" icon="plus" type="submit" loading={busy}>Join class</Btn></form>
     {loading&&!data?<ListSkel/>:error?<LoadError error={error} onRetry={reload}/>:data.length===0
-      ?<div className="card"><Empty icon="library" title="You haven’t joined a class yet" body="Ask your teacher for the class code and enter it above."/></div>
+      ?<div className="card"><Empty icon="library" title="You haven’t joined a class yet" body={inSchool?inSchool.name+' has accepted you, but you are not in a class yet. Ask your class teacher to add you to the class, or enter the class code above. Your subjects appear once you are in a class.':'Ask your teacher for the class code and enter it above.'}/></div>
       :<div className="grid sm:grid-cols-2 gap-4">{data.map(c=><button type="button" key={c.id} onClick={()=>nav('/app/class?id='+c.id)} className="card card-h p-5 text-left flex flex-col gap-3 focus-ring" data-testid="class-card">
         <div><div className="font-display font-semibold text-lg">{c.name}</div><div className="text-xs text-mut">{[c.org_name,c.teacher_name&&'Class teacher: '+c.teacher_name,c.section&&'Section '+c.section].filter(Boolean).join(' · ')}</div></div>
         <div className="flex flex-wrap gap-2"><Chip color="cyan"><Icon name="cap" size={11}/>{c.done}/{c.topicCount} topics learned</Chip>
@@ -65,8 +68,9 @@ function documentForTopic(topic,subjectName){
 }
 
 /* ---------- topic reader ---------- */
-function TopicReader({topic,subject,topics,done,onBack,onToggleDone,onPick}){
-  const{nav,toast,aiAllowed}=useApp();const idx=topics.findIndex(t=>t.id===topic.id);const prev=topics[idx-1],next=topics[idx+1];const url=safeUrl(topic.resource_url);
+function TopicReader({topic,subject,topics,done,best,onPassed,onBack,onToggleDone,onPick}){
+  const{nav,toast,aiAllowed}=useApp();const idx=topics.findIndex(t=>t.id===topic.id);const prev=topics[idx-1],next=topics[idx+1];
+  const links=[...(topic.resources||[]),...(topic.resource_url&&!(topic.resources||[]).some(r=>r.url===topic.resource_url)?[{title:'Extra material from your teacher',url:topic.resource_url}]:[])].map(r=>({title:r.title||'Document',url:safeUrl(r.url)})).filter(r=>r.url);
   const ask=(q)=>{try{const doc=documentForTopic(topic,subject&&subject.name);nav('/app/assistant',q?{docId:doc.id,ask:q}:{docId:doc.id});}catch(e){toast('Could not open the assistant: '+(e.message||'error'),'error');}};
   return <div className="space-y-4">
     <button type="button" className="text-xs text-mut hover:text-ink flex items-center gap-1" onClick={onBack}><Icon name="arrowR" size={11} style={{transform:'rotate(180deg)'}}/>Back to subjects</button>
@@ -74,13 +78,15 @@ function TopicReader({topic,subject,topics,done,onBack,onToggleDone,onPick}){
       {subject&&<Chip color="violet" className="mb-3">{subject.name}</Chip>}
       <h2 className="font-display font-bold text-xl sm:text-2xl mb-2">{topic.title}</h2>
       {topic.content?<RichText text={topic.content}/>:<p className="text-sm text-mut">Your teacher hasn’t written the lesson text for this topic yet.</p>}
-      {url&&<a className="inline-flex items-center gap-1.5 text-sm font-semibold text-violet hover:underline mt-4" href={url} target="_blank" rel="noopener noreferrer"><Icon name="external" size={13}/>Extra material from your teacher</a>}
+      {links.length>0&&<div className="mt-4 space-y-1.5" data-testid="topic-links"><div className="text-xs font-bold uppercase tracking-wider text-mut">Documents from your teacher</div>
+        {links.map((r,i)=><a key={i} className="flex items-center gap-1.5 text-sm font-semibold text-violet hover:underline" href={r.url} target="_blank" rel="noopener noreferrer"><Icon name="external" size={13}/>{r.title}</a>)}</div>}
       <div className="flex flex-wrap gap-2 mt-6 pt-5 border-t border-line">
         <Btn variant={done?'s':'p'} icon={done?'checkCircle':'check'} onClick={onToggleDone}>{done?'Learned — undo':'Mark as learned'}</Btn>
         {aiAllowed?<><Btn variant="s" icon="wand" onClick={()=>ask('Explain this topic simply, step by step.')}>Explain it simply</Btn>
         <Btn variant="s" icon="chat" onClick={()=>ask('')}>Ask the AI a question</Btn></>
         :<span className="text-xs text-mut flex items-center gap-1.5" data-testid="ai-off"><Icon name="info" size={12}/>Your school has turned off the AI helper.</span>}</div>
     </div>
+    <TopicQuiz topic={topic} classId={topic.class_id} best={best} onPassed={onPassed}/>
     <div className="flex justify-between gap-3">{prev?<Btn variant="ghost" icon="arrowR" className="[&_svg]:rotate-180" onClick={()=>onPick(prev)}>{prev.title}</Btn>:<span/>}{next?<Btn variant="ghost" icon="arrowR" onClick={()=>onPick(next)}>{next.title}</Btn>:<span/>}</div>
   </div>;
 }
@@ -89,7 +95,7 @@ function TopicReader({topic,subject,topics,done,onBack,onToggleDone,onPick}){
 function StudentClass(){
   const{route,nav,toast}=useApp();const id=queryId(route);
   const{data:klass,loading,error,reload}=useAsync(()=>id?Classroom.getClass(id):Promise.reject({detail:'No class selected.'}),[id]);
-  const content=useAsync(async()=>{if(!id)return null;const[subjects,topics,progress]=await Promise.all([Classroom.subjects(id),Classroom.topics(id),Classroom.progress(id)]);return{subjects,topics,progress};},[id]);
+  const content=useAsync(async()=>{if(!id)return null;const[subjects,topics,progress,quizzes]=await Promise.all([Classroom.subjects(id),Classroom.topics(id),Classroom.progress(id),Classroom.quizAttempts(id)]);return{subjects,topics,progress,quizzes};},[id]);
   const att=useAsync(async()=>{if(!id)return null;const[sessions,records]=await Promise.all([Classroom.sessions(id),Classroom.records(id)]);return{sessions,records};},[id]);
   const[tab,setTab]=useState('learn');const[open,setOpen]=useState(null);const[leave,setLeave]=useState(false);const[busy,setBusy]=useState(false);
   // New subjects and topics from the teacher show up on their own.
@@ -109,9 +115,9 @@ function StudentClass(){
     <PageHead title={klass.name} sub={[klass.teacher_name&&'Class teacher: '+klass.teacher_name,klass.section&&'Section '+klass.section].filter(Boolean).join(' · ')||'Class'}
       actions={<><Chip color="cyan"><Icon name="cap" size={11}/>{done}/{total} learned</Chip><Btn size="sm" variant="ghost" icon="logout" onClick={()=>setLeave(true)}>Leave class</Btn></>}/>
     {klass.description&&<p className="text-sm text-mut -mt-2 mb-4">{klass.description}</p>}
-    {!openTopic&&<div className="mb-5"><Seg options={[{value:'learn',label:'Learn',icon:'cap'},{value:'attendance',label:'My attendance',icon:'checkCircle'}]} value={tab} onChange={setTab}/></div>}
+    {!openTopic&&<div className="mb-5"><Seg options={[{value:'learn',label:'Learn',icon:'cap'},{value:'tests',label:'Tests',icon:'timer'},{value:'attendance',label:'My attendance',icon:'checkCircle'}]} value={tab} onChange={setTab}/></div>}
     {tab==='learn'&&(content.loading&&!cd?<ListSkel/>:content.error?<LoadError error={content.error} onRetry={content.reload}/>:openTopic
-      ?<TopicReader topic={openTopic} subject={cd.subjects.find(s=>s.id===openTopic.subject_id)} topics={cd.topics.filter(t=>t.subject_id===openTopic.subject_id)} done={doneIds.has(openTopic.id)} onBack={()=>setOpen(null)} onToggleDone={()=>toggleDone(openTopic)} onPick={t=>setOpen(t.id)}/>
+      ?<TopicReader topic={openTopic} subject={cd.subjects.find(s=>s.id===openTopic.subject_id)} topics={cd.topics.filter(t=>t.subject_id===openTopic.subject_id)} done={doneIds.has(openTopic.id)} best={(()=>{const a=cd.quizzes.filter(x=>x.topic_id===openTopic.id);return a.length?Math.max(...a.map(x=>x.score)):null;})()} onPassed={()=>{toast('Quiz passed — topic marked as learned!','success');content.reload(true);}} onBack={()=>setOpen(null)} onToggleDone={()=>toggleDone(openTopic)} onPick={t=>setOpen(t.id)}/>
       :cd.subjects.length===0?<div className="card"><Empty icon="book" title="Nothing here yet" body="Your teacher hasn’t added subjects to this class yet. They will appear here by themselves."/></div>
       :<div className="space-y-4">{cd.subjects.map(s=>{const ts=cd.topics.filter(t=>t.subject_id===s.id);const sd=ts.filter(t=>doneIds.has(t.id)).length;
         return <div key={s.id} className="card p-4 sm:p-5" data-testid="subject-card">
@@ -122,6 +128,7 @@ function StudentClass(){
             <Icon name={doneIds.has(t.id)?'checkCircle':'bookOpen'} size={15} className={doneIds.has(t.id)?'text-mint':'text-mut'}/><span className="flex-1 min-w-0 truncate font-medium">{t.title}</span>
             {isNew(t)&&!doneIds.has(t.id)&&<Chip color="magenta" className="!text-[10px]">New</Chip>}<Icon name="arrowR" size={12} className="text-mut"/></button>)}</div>}
         </div>;})}</div>)}
+    {tab==='tests'&&!openTopic&&<StudentTests classId={klass.id}/>}
     {tab==='attendance'&&!openTopic&&(att.loading&&!att.data?<ListSkel/>:att.error?<LoadError error={att.error} onRetry={att.reload}/>:<MyAttendance data={att.data}/>)}
     <Modal open={leave} onClose={()=>setLeave(false)} title="Leave this class?" footer={<><Btn variant="ghost" onClick={()=>setLeave(false)}>Cancel</Btn><Btn variant="danger" icon="logout" loading={busy} onClick={doLeave}>Leave class</Btn></>}>
       <p className="text-sm text-mut">You will lose access to “{klass.name}” and your attendance marks for it are deleted. You can join again later with the class code.</p></Modal>

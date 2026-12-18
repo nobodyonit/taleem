@@ -8,6 +8,10 @@ Schools, teachers and students in one place.
 - **Adding students:** with the 6-letter class code, by the class teacher picking them from the school's student list, or by email.
 - **Subjects for chosen students:** a subject can be for the whole class or for selected students only.
 - **Students** see their teachers' subjects and topics appear by themselves, mark topics as learned, see their own attendance, and ask the **AI helper** about a topic with their own free key (Gemini, Groq, OpenAI, Anthropic or any OpenAI-compatible service). Teachers and schools never need a key.
+- **Quizzes (70% = learned):** a topic's teacher can write multiple-choice questions for it. A student who scores **70% or more** has the topic marked as learned, even without reading the lesson. If the teacher wrote no questions, the student's own AI makes a quiz from the lesson (their own key; blocked if the school turned AI off). Answers are graded on the server, so students never see them before handing in.
+- **Special tests:** the teacher sets when a test **opens and closes**, a **time limit** and the questions (editable only until it opens). Each student gets **one attempt**, graded on the server; the teacher sees results and can download them.
+- **Documents:** files are not stored in Taleem Nest. A topic holds up to 8 named links to Google Drive / OneDrive / Dropbox (sharing set to "anyone with the link can view").
+- **Who studies what / student detail:** the teacher's "Who studies what" tab is a grid of students × subjects; click a student's name for topic-by-topic progress, quiz scores, test results and attendance (own subjects only).
 - **Parents:** a student has a private 8-character **family code** (Settings → Family code). A parent signs up as **Parent** and types it to follow that child. They see **attendance** and **which topics are finished** (titles only) — nothing else, and they can't change anything. The student can remove a parent or make a new code at any time.
 - **Privacy:** every rule is enforced by the database (Row Level Security), not just the screens. The school sees counts and percentages, never lesson-by-lesson progress.
 

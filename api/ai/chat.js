@@ -34,6 +34,33 @@ function selectChunks(chunks, question) {
     .map((x) => x.c);
 }
 
+function quizPrompt(level, chunks, count) {
+  return (
+    `You write quiz questions for Taleem Nest, a study app for school, college and university students. ` +
+    `Write exactly ${count} multiple-choice questions at ${level} level that test understanding of the lesson below, using ONLY what the lesson says. ` +
+    `Each question has 3 or 4 short options and exactly one correct option. Vary the position of the correct option. ` +
+    `Answer with a single JSON object and nothing else: {"questions":[{"question": string, "options": [string, ...], "answer": index of the correct option starting at 0, "explanation": one short sentence}]}.\n\n` +
+    chunks.map((c) => `[lesson part ${c.page}]\n${c.content}`).join('\n\n')
+  );
+}
+
+function shapeQuiz(text, finish, chunks, providerLabel) {
+  const parsed = parseJsonLoose(text);
+  if (!parsed && finish === 'length') throw httpError(502, 'truncated', { detail: 'The quiz was too long and got cut off. Try again.' });
+  const raw = parsed && Array.isArray(parsed.questions) ? parsed.questions : [];
+  const questions = raw
+    .map((q) => ({
+      question: String((q && q.question) || '').trim().slice(0, 500),
+      options: (Array.isArray(q && q.options) ? q.options : []).map((o) => String(o).trim().slice(0, 200)).filter(Boolean).slice(0, 5),
+      answer: Math.trunc(+(q && q.answer)),
+      explanation: String((q && q.explanation) || '').trim().slice(0, 500),
+    }))
+    .filter((q) => q.question && q.options.length >= 2 && Number.isInteger(q.answer) && q.answer >= 0 && q.answer < q.options.length)
+    .slice(0, 10);
+  if (!questions.length) throw httpError(502, 'empty-answer', { detail: `${providerLabel} did not return a usable quiz. Try again.` });
+  return { questions };
+}
+
 function systemPrompt(level, chunks) {
   let s =
     `You are the study helper inside Taleem Nest, a friendly assistant for school, college and university students. ` +
@@ -81,7 +108,10 @@ export default route(['POST'], async (req, res) => {
   const level = LEVELS.includes(body.level) ? body.level : 'Intermediate';
   const question = messages[messages.length - 1].content;
   const chunks = selectChunks(cleanChunks(body.context_chunks), question);
-  const request = { system: systemPrompt(level, chunks), messages };
+  const quiz = body.mode === 'quiz';
+  const count = Math.max(3, Math.min(10, Math.trunc(+body.count) || 5));
+  if (quiz && !chunks.length) throw httpError(400, 'no-lesson', { detail: 'This topic has no lesson text to make a quiz from.' });
+  const request = { system: quiz ? quizPrompt(level, chunks, count) : systemPrompt(level, chunks), messages };
 
   const keys = await listKeysWithSecrets(user.id);
   let first = keys[0];
@@ -106,7 +136,7 @@ export default route(['POST'], async (req, res) => {
       try {
         const secret = secretOf(k, user.id);
         const out = await ADAPTERS[k.provider].chat(secret, model, request, deadline, k);
-        const answer = shapeAnswer(out.text, out.finish, chunks, label);
+        const answer = quiz ? shapeQuiz(out.text, out.finish, chunks, label) : shapeAnswer(out.text, out.finish, chunks, label);
         await patchKey(user.id, k.id, { last_used_at: new Date().toISOString(), last_error: null }).catch(() => {});
         return send(res, 200, { ...answer, provider: k.provider, model, keyId: k.id, keyLabel: k.label, fallbackFrom });
       } catch (e) {

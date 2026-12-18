@@ -7,6 +7,8 @@ import { KeyInputRow, keyRowError } from '../ui/AiKeys.jsx';
 import { Icon } from '../ui/Icon.jsx';
 import { Btn, Field, useApp } from '../ui/primitives.jsx';
 import { KINDS, School } from '../school/api.js';
+import { PROGRAMMES, clampLevel } from '../lib/levels.js';
+import { LevelStepper } from '../ui/LevelStepper.jsx';
 import { Parent, RELATIONS } from '../parent/api.js';
 
 /* ================= AUTH PAGES ================= */
@@ -92,7 +94,6 @@ function LoginPage(){
     <p className="text-sm text-mut text-center mt-5">New here? <button className="font-semibold text-violet hover:underline" onClick={()=>nav('/register')}>Create an account</button></p>
   </AuthFrame>;
 }
-const PROGRAMMES=['School (Grades 1–10)','Intermediate (FA / FSc / ICS / I.Com)','O / A Levels','BS / University','Other'];
 function RegisterPage(){
   const{nav,toast,afterAuth,intent,clearIntent}=useApp();
   const[form,setForm]=useState(()=>({role:(intent&&['student','teacher','school','parent'].includes(intent.role))?intent.role:'student',name:'',email:'',password:'',confirm:'',university:'',degree:PROGRAMMES[0],semester:1,learning_style:'Visual',skipKeys:false,
@@ -182,7 +183,7 @@ function RegisterPage(){
           <Field label="Email" error={err.email}><input className={cls('inp',err.email&&'inp-err')} type="email" value={form.email} onChange={set('email')} placeholder="you@gmail.com" aria-label="Email"/></Field>
           {pw}
           <Field label={isT?'Where you teach':'School / college / university'} error={err.university}><input className={cls('inp',err.university&&'inp-err')} value={form.university} onChange={set('university')} placeholder="City Grammar School" aria-label="Institution"/></Field>
-          {isStu&&<Field label="What you study"><select className="inp" value={form.degree} onChange={set('degree')} aria-label="Programme">{PROGRAMMES.map(d=><option key={d}>{d}</option>)}</select></Field>}
+          {isStu&&<Field label="What you study"><select className="inp" value={form.degree} onChange={e=>{const d=e.target.value;setForm(f=>({...f,degree:d,semester:clampLevel(d,f.semester)}));}} aria-label="Programme">{PROGRAMMES.map(d=><option key={d}>{d}</option>)}</select></Field>}
         </div>
         {store.hosted&&<div className="rounded-xl border border-line bg-surface2 p-4">
           <Field label="School code (optional)" error={err.code} hint={!err.code&&preview.state==='empty'?'Got an 8-letter code from your school? Enter it to join now. You can also do this later in Settings.':undefined}>
@@ -193,14 +194,11 @@ function RegisterPage(){
             <Field label="Class / grade (optional)"><input className="inp" value={form.grade} maxLength={40} onChange={set('grade')} placeholder="Grade 9" aria-label="Class or grade"/></Field></div>}
         </div>}
         {isStu&&<div className="grid sm:grid-cols-2 gap-4">
-          <Field label="Year or semester"><div className="flex items-center gap-3">
-            <Btn type="button" variant="s" icon="minus" onClick={()=>setForm(f=>({...f,semester:clamp(f.semester-1,1,12)}))} aria-label="Decrease"/>
-            <span className="font-display font-bold text-xl w-8 text-center">{form.semester}</span>
-            <Btn type="button" variant="s" icon="plus" onClick={()=>setForm(f=>({...f,semester:clamp(f.semester+1,1,12)}))} aria-label="Increase"/></div></Field>
+          <LevelStepper degree={form.degree} value={form.semester} onChange={v=>setForm(f=>({...f,semester:v}))}/>
           <Field label="Learning style"><div className="grid grid-cols-4 gap-1.5">
             {[{v:'Visual',icon:'eye'},{v:'Auditory',icon:'headphones'},{v:'Reading',icon:'bookOpen'},{v:'Kinesthetic',icon:'move'}].map(st=>
               <button type="button" key={st.v} title={st.v} onClick={()=>setForm(f=>({...f,learning_style:st.v}))} className={cls('flex flex-col items-center gap-1 py-2 rounded-xl border text-[9px] font-semibold transition-all focus-ring',form.learning_style===st.v?'border-violet bg-violet/12 text-violet':'border-line text-mut')}>
-                <Icon name={st.icon} size={15}/>{st.v.slice(0,6)}</button>)}</div></Field>
+                <Icon name={st.icon} size={15}/>{{Visual:'Visual',Auditory:'Listen',Reading:'Read',Kinesthetic:'Do'}[st.v]}</button>)}</div></Field>
         </div>}
         {store.hosted&&isStu&&<div className="rounded-xl border border-line bg-surface2 p-4">
           <div className="flex items-center justify-between gap-2 mb-1"><span className="text-xs font-semibold text-mut">Your AI keys</span>
