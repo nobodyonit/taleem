@@ -7,6 +7,7 @@ import { KeyInputRow, keyRowError } from '../ui/AiKeys.jsx';
 import { Icon } from '../ui/Icon.jsx';
 import { Btn, Field, useApp } from '../ui/primitives.jsx';
 import { KINDS, School } from '../school/api.js';
+import { Parent, RELATIONS } from '../parent/api.js';
 
 /* ================= AUTH PAGES ================= */
 function AuthFrame({children,title,sub,wide}){
@@ -20,10 +21,10 @@ function AuthFrame({children,title,sub,wide}){
         <p className="text-sm text-mut mb-6">{sub}</p>{children}</div>
     </div></div>;
 }
-const ROLES=[{v:'student',icon:'cap',t:'Student',d:'Learn and join classes'},{v:'teacher',icon:'library',t:'Teacher',d:'Teach classes and subjects'},{v:'school',icon:'shield',t:'School',d:'Run your school'}];
-const roleWord=(r)=>r==='teacher'?'Teacher':r==='school'?'School':'Student';
+const ROLES=[{v:'student',icon:'cap',t:'Student',d:'Learn and join classes'},{v:'teacher',icon:'library',t:'Teacher',d:'Teach classes and subjects'},{v:'school',icon:'shield',t:'School',d:'Run your school'},{v:'parent',icon:'user',t:'Parent',d:'Follow your child'}];
+const roleWord=(r)=>r==='teacher'?'Teacher':r==='school'?'School':r==='parent'?'Parent':'Student';
 function RolePicker({value,onChange}){
-  return <div role="radiogroup" aria-label="I am a" className="grid grid-cols-3 gap-2 mb-1">
+  return <div role="radiogroup" aria-label="I am a" className="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-1">
     {ROLES.map(r=>
       <button type="button" role="radio" aria-checked={value===r.v} key={r.v} onClick={()=>onChange(r.v)} data-testid={'role-'+r.v}
         className={cls('flex flex-col items-start gap-0.5 px-3 py-3 rounded-xl border text-left transition-all focus-ring',value===r.v?'border-violet bg-violet/12':'border-line hover:border-line2')}>
@@ -50,8 +51,8 @@ function CodePreview({st,role}){
 /* Teacher and School accounts live in the online database. Without it (offline mode) only a student workspace is possible. */
 function OnlineNeeded({role,nav}){
   return <div className="rounded-xl border p-5 space-y-3" style={{borderColor:'rgba(233,185,73,.5)',background:'rgba(233,185,73,.08)'}} data-testid="online-needed">
-    <div className="flex items-center gap-2 font-semibold"><Icon name="warn" size={16} style={{color:'var(--amber-t)'}}/>{role==='school'?'School':'Teacher'} accounts need the online setup</div>
-    <p className="text-sm text-mut">This copy of Taleem Nest is running <b>offline</b> (no Supabase connected), so it can only make a private student workspace on this computer. Schools and teachers need the shared database so students can join them.</p>
+    <div className="flex items-center gap-2 font-semibold"><Icon name="warn" size={16} style={{color:'var(--amber-t)'}}/>{role==='school'?'School':role==='parent'?'Parent':'Teacher'} accounts need the online setup</div>
+    <p className="text-sm text-mut">This copy of Taleem Nest is running <b>offline</b> (no Supabase connected), so it can only make a private student workspace on this computer. Schools, teachers and parents need the shared database so everyone sees the same classes.</p>
     <ol className="text-sm text-mut list-decimal pl-5 space-y-1">
       <li>Create the Supabase project and run <code className="font-mono text-[12px]">supabase/schema.sql</code> (README, Step 1).</li>
       <li>Running on your own computer: fill in the 4 values in <code className="font-mono text-[12px]">taleem-nest.env</code> (next to the project folder), close the black window and start <code className="font-mono text-[12px]">start-local.bat</code> again.</li>
@@ -74,7 +75,7 @@ function LoginPage(){
     catch(ex){setErr({password:ex.message});}
     setBusy(false);};
   const demo=async()=>{setDemoBusy(true);try{const sess=await createDemoSession();afterAuth(sess);toast('Demo workspace ready — Ayesha\'s 6 weeks of study data.','success');}catch(ex){toast('Demo failed: '+ex.message,'error');}setDemoBusy(false);};
-  return <AuthFrame title="Welcome back" sub="Sign in as a student, teacher or school.">
+  return <AuthFrame title="Welcome back" sub="Sign in as a student, teacher, school or parent.">
     <form onSubmit={submit} className="space-y-4">
       <RolePicker value={role} onChange={setRole}/>
       {!store.hosted&&role!=='student'?<OnlineNeeded role={role} nav={nav}/>:<>
@@ -94,14 +95,14 @@ function LoginPage(){
 const PROGRAMMES=['School (Grades 1–10)','Intermediate (FA / FSc / ICS / I.Com)','O / A Levels','BS / University','Other'];
 function RegisterPage(){
   const{nav,toast,afterAuth,intent,clearIntent}=useApp();
-  const[form,setForm]=useState(()=>({role:(intent&&['student','teacher','school'].includes(intent.role))?intent.role:'student',name:'',email:'',password:'',confirm:'',university:'',degree:PROGRAMMES[0],semester:1,learning_style:'Visual',skipKeys:false,
-    code:'',roll:'',grade:'',schoolName:'',kind:'school',city:''}));
+  const[form,setForm]=useState(()=>({role:(intent&&['student','teacher','school','parent'].includes(intent.role))?intent.role:'student',name:'',email:'',password:'',confirm:'',university:'',degree:PROGRAMMES[0],semester:1,learning_style:'Visual',skipKeys:false,
+    code:'',roll:'',grade:'',schoolName:'',kind:'school',city:'',familyCode:'',relation:'Mother'}));
   useEffect(()=>{if(intent&&intent.role)clearIntent();},[]);
   const[keyRows,setKeyRows]=useState([{provider:'auto',apiKey:''}]);const[keyErrs,setKeyErrs]=useState([]);
   const[err,setErr]=useState({});const[busy,setBusy]=useState(false);const[sent,setSent]=useState(null);
   const set=(k)=>(e)=>setForm(f=>({...f,[k]:e&&e.target?e.target.value:e}));
-  const isT=form.role==='teacher',isS=form.role==='school',isStu=form.role==='student';
-  const preview=useCodePreview(isS?'':form.code);
+  const isT=form.role==='teacher',isS=form.role==='school',isP=form.role==='parent',isStu=form.role==='student';
+  const preview=useCodePreview(isS||isP?'':form.code);
   useEffect(()=>{if(preview.state==='ok'&&preview.as===form.role&&!form.university.trim())setForm(f=>({...f,university:preview.name}));},[preview.state,preview.name]);
   const strength=form.password.length>=12&&/\d/.test(form.password)&&/[A-Z]/.test(form.password)?3:form.password.length>=8?2:form.password.length>0?1:0;
   const submit=async(e)=>{e.preventDefault();const errs={};
@@ -111,8 +112,9 @@ function RegisterPage(){
     if(form.password.length<8)errs.password='At least 8 characters.';
     if(form.confirm!==form.password)errs.confirm='Passwords do not match.';
     if(isS&&form.schoolName.trim().length<2)errs.schoolName='Your school’s name, please.';
-    if(!isS&&!form.university.trim())errs.university=isT?'Where do you teach?':'Where do you study?';
-    if(!isS&&form.code.trim()){
+    if(!isS&&!isP&&!form.university.trim())errs.university=isT?'Where do you teach?':'Where do you study?';
+    if(isP&&form.familyCode.trim()&&form.familyCode.trim().length<8)errs.familyCode='The family code has 8 letters and numbers. Leave it empty to add it later.';
+    if(!isS&&!isP&&form.code.trim()){
       if(preview.state==='unknown'||preview.state==='short')errs.code='This school code was not found. Check it, or leave it empty.';
       else if(preview.state==='ok'&&preview.as!==form.role)errs.code='This is the '+preview.as+' code. Use the '+form.role+' code.';}
     const rowErrs=keyRows.map(keyRowError);
@@ -125,9 +127,12 @@ function RegisterPage(){
         const keys=form.skipKeys||!isStu?[]:keyRows.filter(r=>r.apiKey.trim()).map(r=>({apiKey:r.apiKey.trim(),provider:r.provider==='auto'?undefined:r.provider,baseUrl:r.provider==='custom'?(r.baseUrl||'').trim():undefined,defaultModel:r.provider==='custom'?(r.model||'').trim():undefined}));
         const res=await store.hostedSignUp({...form,university:isS?form.schoolName:form.university,keys});
         if(res.confirmEmail){setSent(res.email);setBusy(false);return;}
-        let msg=isT?'Teacher account ready.':isS?'School account ready.':'Account created — your work now saves to your account.';
+        let msg=isT?'Teacher account ready.':isS?'School account ready.':isP?'Parent account ready.':'Account created — your work now saves to your account.';
         if(isS){try{await School.create({name:form.schoolName,kind:form.kind,city:form.city});msg='Your school is ready. Share the teacher and student codes from the dashboard.';}
           catch(ex){msg='Account ready, but the school was not created: '+(ex.detail||ex.message)+' Finish it on the dashboard.';}}
+        else if(isP){if(form.familyCode.trim()){try{const r=await Parent.link(form.familyCode,form.relation);msg='Parent account ready — you now follow '+r.name+'.';}
+            catch(ex){msg='Account ready, but the family code did not work: '+(ex.detail||ex.message)+' You can enter it again on the next page.';}}
+          else msg='Parent account ready. Add your child with their family code.';}
         else if(form.code.trim()){try{const j=await School.join(form.code,form.roll,form.grade);
             msg=j.status==='pending'?'Account ready. '+j.name+' will approve you soon.':'Account ready — you joined '+j.name+'.';}
           catch(ex){msg='Account ready, but joining the school failed: '+(ex.detail||ex.message)+' Try again in Settings → My school.';}}
@@ -138,14 +143,14 @@ function RegisterPage(){
     setBusy(false);};
   if(sent)return <AuthFrame title="Check your inbox" sub={'We sent a confirmation link to '+sent+'.'}>
     <div className="space-y-4 text-sm text-mut">
-      <p>Open the link to confirm your email, then sign in.{isS?' After signing in you can finish setting up your school.':''}{form.code?' Then enter your school code under Settings → My school.':''}</p>
+      <p>Open the link to confirm your email, then sign in.{isS?' After signing in you can finish setting up your school.':''}{form.code?' Then enter your school code under Settings → My school.':''}{isP?' Then enter your child’s family code on your dashboard.':''}</p>
       <Btn variant="p" size="lg" icon="login" className="w-full" onClick={()=>nav('/login')}>Go to sign in</Btn></div>
   </AuthFrame>;
   const pw=<>
     <Field label="Password" error={err.password}><input className={cls('inp',err.password&&'inp-err')} type="password" value={form.password} onChange={set('password')} placeholder="8+ characters" aria-label="Password"/>
       <div className="flex gap-1 mt-1.5">{[1,2,3].map(i=><div key={i} className="h-1 flex-1 rounded-full transition-colors" style={{background:strength>=i?PALETTE[strength===3?'mint':strength===2?'amber':'coral']:'var(--surface2)'}}/>)}</div></Field>
     <Field label="Confirm password" error={err.confirm}><input className={cls('inp',err.confirm&&'inp-err')} type="password" value={form.confirm} onChange={set('confirm')} placeholder="Repeat it" aria-label="Confirm password"/></Field></>;
-  return <AuthFrame title={isS?'Create your school':'Create your account'} sub={isS?'You’ll get a teacher code and a student code to share. Any email works.':'Any email works — no official school email needed.'} wide>
+  return <AuthFrame title={isS?'Create your school':isP?'Create your parent account':'Create your account'} sub={isS?'You’ll get a teacher code and a student code to share. Any email works.':isP?'Follow your child’s attendance and progress. Any email works.':'Any email works — no official school email needed.'} wide>
     <form onSubmit={submit} className="space-y-4">
       <RolePicker value={form.role} onChange={v=>{setForm(f=>({...f,role:v}));setErr({});}}/>
       {!store.hosted&&!isStu?<OnlineNeeded role={form.role} nav={(p,i)=>{setForm(f=>({...f,role:'student'}));}}/>:isS?<>
@@ -159,6 +164,18 @@ function RegisterPage(){
           {pw}
         </div>
         <p className="text-[11px] text-mut flex items-start gap-1.5"><Icon name="info" size={12} className="mt-0.5 shrink-0"/>By default teachers need your approval to join and students get in straight away. You can change this, and turn the AI helper on or off for your students, in School settings.</p>
+      </>:isP?<>
+        <div className="grid sm:grid-cols-2 gap-4">
+          <Field label="Your name" error={err.name}><input className={cls('inp',err.name&&'inp-err')} value={form.name} onChange={set('name')} placeholder="Fatima Khan" aria-label="Full name" autoFocus/></Field>
+          <Field label="Email" error={err.email}><input className={cls('inp',err.email&&'inp-err')} type="email" value={form.email} onChange={set('email')} placeholder="you@gmail.com" aria-label="Email"/></Field>
+          {pw}
+        </div>
+        <div className="rounded-xl border border-line bg-surface2 p-4">
+          <div className="grid sm:grid-cols-[1fr_auto] gap-3">
+            <Field label="Your child’s family code (optional)" error={err.familyCode} hint={!err.familyCode?'Your child finds it in Settings → Family code. You can also add it after signing up.':undefined}>
+              <input className={cls('inp font-mono tracking-[0.2em] uppercase',err.familyCode&&'inp-err')} value={form.familyCode} maxLength={10} onChange={e=>{set('familyCode')(e);setErr(x=>({...x,familyCode:undefined}));}} placeholder="e.g. K7P2QXMA" aria-label="Family code" autoComplete="off" spellCheck={false}/></Field>
+            <Field label="You are their"><select className="inp" value={form.relation} onChange={set('relation')} aria-label="Relation">{RELATIONS.map(r=><option key={r}>{r}</option>)}</select></Field></div></div>
+        <p className="text-[11px] text-mut flex items-start gap-1.5"><Icon name="info" size={12} className="mt-0.5 shrink-0"/>Parents can see attendance and which topics a child has finished. They cannot change anything, and cannot see notes, AI chats or other students.</p>
       </>:<>
         <div className="grid sm:grid-cols-2 gap-4">
           <Field label="Full name" error={err.name}><input className={cls('inp',err.name&&'inp-err')} value={form.name} onChange={set('name')} placeholder={isT?'Sara Ahmed':'Ayesha Khan'} aria-label="Full name" autoFocus/></Field>

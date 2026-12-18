@@ -173,24 +173,28 @@ create policy "documents owner delete" on storage.objects for delete to authenti
 
 -- =====================================================================
 -- 6. SCHOOLS, CLASSES, SUBJECTS, ATTENDANCE
---    Accounts are Student, Teacher or School (the school's admin).
+--    Accounts are Student, Teacher, School (the school's admin) or Parent.
 --    Any email address works; there is no school-domain check.
 -- =====================================================================
 
 -- ---------- 6.1 Accounts (role fixed at sign-up) ----------
 create table if not exists public.accounts (
   id           uuid        primary key references auth.users (id) on delete cascade,
-  role         text        not null check (role in ('teacher','student','school')),
+  role         text        not null check (role in ('teacher','student','school','parent')),
   display_name text        not null default '' check (char_length(display_name) <= 80),
   institution  text        not null default '' check (char_length(institution) <= 120),
   created_at   timestamptz not null default now()
 );
 
+-- Older databases were made before the Parent role existed: widen the check so they accept it too.
+alter table public.accounts drop constraint if exists accounts_role_check;
+alter table public.accounts add constraint accounts_role_check check (role in ('teacher','student','school','parent'));
+
 create or replace function public.touch_updated_at() returns trigger
 language plpgsql as $$ begin new.updated_at := now(); return new; end $$;
 
 create or replace function public.role_from(p text) returns text
-language sql immutable as $$ select case when p in ('teacher','school') then p else 'student' end $$;
+language sql immutable as $$ select case when p in ('teacher','school','parent') then p else 'student' end $$;
 
 -- Makes the account row when someone signs up (role comes from the sign-up form).
 create or replace function public.handle_new_user() returns trigger
@@ -881,6 +885,167 @@ language sql stable security definer set search_path = public as $$
   select not exists (select 1 from public.org_members m join public.organizations o on o.id = m.org_id
                      where m.user_id = p_user and m.role = 'student' and m.status = 'active' and not o.allow_ai) $$;
 
+
+-- ---------- 6.7b Parents ----------
+-- A student has one private "family code". A parent account types it to follow that child.
+-- Parents never read the tables directly: they only get what child_overview() returns
+-- (attendance, topic titles ticked or not, class and teacher names, school news) and nothing else:
+-- not lesson content, not other students, not the child's notes or AI keys.
+create table if not exists public.student_family_codes (
+  student_id uuid primary key references public.accounts (id) on delete cascade,
+  code       text not null unique,
+  created_at timestamptz not null default now()
+);
+create table if not exists public.parent_links (
+  parent_id  uuid not null references public.accounts (id) on delete cascade,
+  student_id uuid not null references public.accounts (id) on delete cascade,
+  relation   text not null default '' check (char_length(relation) <= 30),
+  created_at timestamptz not null default now(),
+  primary key (parent_id, student_id),
+  check (parent_id <> student_id)
+);
+create index if not exists parent_links_student_idx on public.parent_links (student_id);
+alter table public.student_family_codes enable row level security;
+alter table public.parent_links         enable row level security;
+revoke all on public.student_family_codes, public.parent_links from anon, authenticated;
+
+-- The student's code and who follows them.
+create or replace function public.my_family_code() returns json
+language plpgsql security definer set search_path = public as $$
+declare c text;
+begin
+  if public.my_role() <> 'student' then raise exception 'only-students'; end if;
+  select code into c from public.student_family_codes where student_id = auth.uid();
+  if c is null then
+    loop
+      c := public.gen_code(8);
+      begin insert into public.student_family_codes (student_id, code) values (auth.uid(), c); exit;
+      exception when unique_violation then null; end;
+    end loop;
+  end if;
+  return json_build_object('code', c, 'parents', (
+    select coalesce(json_agg(json_build_object('id', l.parent_id, 'name', a.display_name, 'relation', l.relation, 'since', l.created_at) order by l.created_at), '[]'::json)
+    from public.parent_links l join public.accounts a on a.id = l.parent_id where l.student_id = auth.uid()));
+end $$;
+
+create or replace function public.regenerate_family_code() returns text
+language plpgsql security definer set search_path = public as $$
+declare c text;
+begin
+  if public.my_role() <> 'student' then raise exception 'only-students'; end if;
+  loop
+    c := public.gen_code(8);
+    begin
+      insert into public.student_family_codes (student_id, code) values (auth.uid(), c)
+      on conflict (student_id) do update set code = excluded.code, created_at = now();
+      exit;
+    exception when unique_violation then null; end;
+  end loop;
+  return c;
+end $$;
+
+-- A student can stop a parent following them at any time.
+create or replace function public.unlink_parent(p_parent uuid) returns boolean
+language plpgsql security definer set search_path = public as $$
+begin
+  if public.my_role() <> 'student' then raise exception 'only-students'; end if;
+  delete from public.parent_links where student_id = auth.uid() and parent_id = p_parent;
+  return found;
+end $$;
+
+-- A parent follows a child with the child's family code (up to 8 children).
+create or replace function public.link_child(p_code text, p_relation text default '') returns json
+language plpgsql security definer set search_path = public as $$
+declare sid uuid; nm text;
+begin
+  if public.my_role() <> 'parent' then raise exception 'only-parents'; end if;
+  select f.student_id into sid from public.student_family_codes f join public.accounts a on a.id = f.student_id
+   where f.code = upper(btrim(p_code)) and a.role = 'student';
+  if sid is null then raise exception 'invalid-family-code'; end if;
+  if exists (select 1 from public.parent_links where parent_id = auth.uid() and student_id = sid) then raise exception 'already-following'; end if;
+  if (select count(*) from public.parent_links where parent_id = auth.uid()) >= 8 then raise exception 'too-many-children'; end if;
+  insert into public.parent_links (parent_id, student_id, relation) values (auth.uid(), sid, left(coalesce(btrim(p_relation), ''), 30));
+  select display_name into nm from public.accounts where id = sid;
+  return json_build_object('id', sid, 'name', nm);
+end $$;
+
+create or replace function public.unlink_child(p_student uuid) returns boolean
+language plpgsql security definer set search_path = public as $$
+begin
+  if public.my_role() <> 'parent' then raise exception 'only-parents'; end if;
+  delete from public.parent_links where parent_id = auth.uid() and student_id = p_student;
+  return found;
+end $$;
+
+-- Children I follow (names and the school they belong to).
+create or replace function public.my_children() returns json
+language sql stable security definer set search_path = public as $$
+  select case when public.my_role() = 'parent' then
+    (select coalesce(json_agg(json_build_object(
+        'id', l.student_id, 'name', a.display_name, 'relation', l.relation, 'since', l.created_at,
+        'school', (select o.name from public.org_members m join public.organizations o on o.id = m.org_id
+                   where m.user_id = l.student_id and m.role = 'student' and m.status = 'active' limit 1),
+        'classes', (select count(*) from public.class_members cm join public.classes c on c.id = cm.class_id
+                    where cm.student_id = l.student_id and c.status = 'active')
+      ) order by a.display_name), '[]'::json)
+     from public.parent_links l join public.accounts a on a.id = l.student_id where l.parent_id = auth.uid())
+  else '[]'::json end $$;
+
+-- Everything a parent may see about one linked child.
+create or replace function public.child_overview(p_student uuid) returns json
+language plpgsql stable security definer set search_path = public as $$
+declare oid uuid;
+begin
+  if public.my_role() <> 'parent' or not exists (select 1 from public.parent_links where parent_id = auth.uid() and student_id = p_student) then
+    raise exception 'not-your-child';
+  end if;
+  select m.org_id into oid from public.org_members m where m.user_id = p_student and m.role = 'student' and m.status = 'active' limit 1;
+  return json_build_object(
+    'id', p_student,
+    'name', (select display_name from public.accounts where id = p_student),
+    'school', (select name from public.organizations where id = oid),
+    'classes', (select coalesce(json_agg(json_build_object(
+        'id', c.id, 'name', c.name, 'section', c.section, 'academic_year', c.academic_year,
+        'teacher_name', (select display_name from public.accounts where id = c.teacher_id),
+        'roll_number', cm.roll_number,
+        'day', (select json_build_object(
+                  'present', count(*) filter (where r.status = 'present'), 'absent', count(*) filter (where r.status = 'absent'),
+                  'leave', count(*) filter (where r.status = 'leave'), 'total', count(*))
+                from public.attendance_records r join public.attendance_sessions s on s.id = r.session_id
+                where r.class_id = c.id and r.student_id = p_student and s.subject_id is null),
+        'recent', (select coalesce(json_agg(json_build_object('date', x.session_date, 'status', x.status, 'subject', x.subject) order by x.session_date desc, x.subject nulls first), '[]'::json)
+                   from (select s.session_date, r.status, sub.name as subject
+                         from public.attendance_records r join public.attendance_sessions s on s.id = r.session_id
+                         left join public.class_subjects sub on sub.id = s.subject_id
+                         where r.class_id = c.id and r.student_id = p_student
+                         order by s.session_date desc limit 20) x),
+        'subjects', (select coalesce(json_agg(json_build_object(
+              'id', sub.id, 'name', sub.name, 'color', sub.color,
+              'teacher_name', (select display_name from public.accounts where id = coalesce(sub.teacher_id, c.teacher_id)),
+              'topics_total', (select count(*) from public.class_topics t where t.subject_id = sub.id),
+              'topics_done', (select count(*) from public.topic_progress p join public.class_topics t on t.id = p.topic_id
+                              where t.subject_id = sub.id and p.student_id = p_student),
+              'topics', (select coalesce(json_agg(json_build_object('title', t.title,
+                           'done', exists (select 1 from public.topic_progress p where p.topic_id = t.id and p.student_id = p_student))
+                           order by t.position, t.created_at), '[]'::json)
+                         from public.class_topics t where t.subject_id = sub.id),
+              'att', (select json_build_object(
+                        'present', count(*) filter (where r.status = 'present'), 'absent', count(*) filter (where r.status = 'absent'),
+                        'leave', count(*) filter (where r.status = 'leave'), 'total', count(*))
+                      from public.attendance_records r join public.attendance_sessions s on s.id = r.session_id
+                      where s.subject_id = sub.id and r.student_id = p_student)
+            ) order by sub.position, sub.created_at), '[]'::json)
+            from public.class_subjects sub
+            where sub.class_id = c.id
+              and (sub.audience = 'all' or exists (select 1 from public.subject_students ss where ss.subject_id = sub.id and ss.student_id = p_student)))
+      ) order by c.name, c.section), '[]'::json)
+      from public.class_members cm join public.classes c on c.id = cm.class_id
+      where cm.student_id = p_student and c.status = 'active'),
+    'news', (select coalesce(json_agg(json_build_object('id', n.id, 'title', n.title, 'body', n.body, 'created_at', n.created_at) order by n.created_at desc), '[]'::json)
+             from (select * from public.org_announcements where org_id = oid and audience in ('all','students') order by created_at desc limit 5) n)
+  );
+end $$;
+
 -- ---------- 6.8 Row Level Security ----------
 alter table public.accounts            enable row level security;
 alter table public.organizations       enable row level security;
@@ -1017,7 +1182,7 @@ do $$ declare f text; begin
   foreach f in array array[
     'ensure_account(text)','create_org(text,text,text)','join_org(text,text,text)','regenerate_org_code(uuid,text)','my_orgs()',
     'org_people(uuid)','org_overview(uuid)','my_classes()','join_class(text,text)','regenerate_join_code(uuid)','add_students(uuid,uuid[])',
-    'add_person_by_email(uuid,text,text,text)','add_coteacher(uuid,uuid)','class_staff(uuid)','my_role()','is_org_admin(uuid)',
+    'add_person_by_email(uuid,text,text,text)','my_family_code()','regenerate_family_code()','unlink_parent(uuid)','link_child(text,text)','unlink_child(uuid)','my_children()','child_overview(uuid)','add_coteacher(uuid,uuid)','class_staff(uuid)','my_role()','is_org_admin(uuid)',
     'org_active(uuid,uuid)','org_role_of(uuid,uuid)','class_ok_for(uuid,uuid)','is_class_teacher(uuid)','is_class_staff(uuid)',
     'is_class_member(uuid)','is_class_admin(uuid)','can_see_account(uuid)','teaches_subject(uuid)','teaches_topic(uuid)',
     'can_see_subject(uuid)','can_see_topic(uuid)','can_mark(uuid,uuid)','can_mark_session(uuid)','can_manage_roster(uuid)']

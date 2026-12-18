@@ -21,6 +21,7 @@ import { SubjectsPage } from './pages/Subjects.jsx';
 import { StudentClass, StudentClasses } from './pages/StudentClassroom.jsx';
 import { TeacherClass, TeacherClasses, TeacherDashboard, TeacherProfile, TeacherSettings } from './pages/TeacherPages.jsx';
 import { SchoolClass, SchoolClasses, SchoolDashboard, SchoolNews, SchoolPeople, SchoolSettingsPage } from './pages/SchoolPages.jsx';
+import { ParentChild, ParentDashboard, ParentProfile, ParentSettings } from './pages/ParentPages.jsx';
 import { School } from './school/api.js';
 import { VoicePage } from './pages/Voice.jsx';
 import { DEFAULT_SETTINGS, store } from './store/store.js';
@@ -90,7 +91,8 @@ function App(){
     const PAGES={dashboard:DashboardPage,subjects:SubjectsPage,deadlines:DeadlinesPage,assistant:AssistantPage,documents:DocumentsPage,learn:LearnPage,detective:DetectivePage,mindmaps:MindMapsPage,voice:VoicePage,progress:ProgressPage,analytics:AnalyticsPage,profile:ProfilePage,settings:SettingsPage,classes:StudentClasses,class:StudentClass};
     const TEACHER_PAGES={dashboard:TeacherDashboard,classes:TeacherClasses,class:TeacherClass,profile:TeacherProfile,settings:TeacherSettings};
     const SCHOOL_PAGES={dashboard:SchoolDashboard,people:SchoolPeople,classes:SchoolClasses,class:SchoolClass,news:SchoolNews,school:SchoolSettingsPage,settings:TeacherSettings};
-    const Comp=(role==='teacher'?TEACHER_PAGES:role==='school'?SCHOOL_PAGES:PAGES)[sub.split('?')[0]];
+    const PARENT_PAGES={dashboard:ParentDashboard,child:ParentChild,profile:ParentProfile,settings:ParentSettings};
+    const Comp=(role==='teacher'?TEACHER_PAGES:role==='school'?SCHOOL_PAGES:role==='parent'?PARENT_PAGES:PAGES)[sub.split('?')[0]];
     page=<Shell>{Comp?<Comp/>:<div className="card"><Empty icon="search" title="Page not found" body={'No page at "'+sub+'".'} cta="Back to dashboard" onCta={()=>nav('/app/dashboard')}/></div>}</Shell>;
   }
   else page=<LandingPage/>;

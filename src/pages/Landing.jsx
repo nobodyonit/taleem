@@ -10,6 +10,7 @@ const DOORS=[
   {role:'student',icon:'cap',color:'cyan',title:'I’m a student',body:'Join your class with a code. Your teachers’ subjects and topics appear by themselves, and an AI helper explains anything you’re stuck on.',cta:'Start learning'},
   {role:'teacher',icon:'library',color:'violet',title:'I’m a teacher',body:'Make a class, publish lessons topic by topic, choose which students get a subject, and take attendance in a few taps. No AI key needed.',cta:'Start teaching'},
   {role:'school',icon:'shield',color:'magenta',title:'I’m a school',body:'Create your school, share one code for teachers and one for students, approve who joins, and see attendance across every class.',cta:'Set up my school'},
+  {role:'parent',icon:'user',color:'amber',title:'I’m a parent',body:'Follow your child with a code they give you. See their attendance and which topics they have finished, without calling the school.',cta:'Follow my child'},
 ];
 const STEPS=[
   {n:'1',title:'The school opens its nest',body:'Sign up as a school. You get a teacher code and a student code, and you decide whether new people need your approval.'},
@@ -20,11 +21,13 @@ const PRIVACY=[
   {icon:'lock',title:'Each teacher sees only their subject',body:'A Maths teacher sees students’ Maths progress and Maths attendance — never English or Science.'},
   {icon:'bars',title:'The school sees summaries',body:'Counts and attendance percentages per class. Not students’ individual topic progress.'},
   {icon:'user',title:'Students see only their own marks',body:'Nobody sees a classmate’s attendance or progress. The database itself enforces this.'},
+  {icon:'shield',title:'Parents follow only their own child',body:'A parent needs the child’s family code, sees attendance and finished topics only, and the child can remove them any time.'},
 ];
 const FAQ=[
   {q:'Do we need an official school email like @edu.pk?',a:'No. Students, teachers and schools can sign up with any email address. People join a school with its code, and the school can require approval before anyone gets in.'},
   {q:'Can a teacher or student use it without a school?',a:'Yes. A teacher can make independent classes (tuition, coaching) and students join with the class code. Joining a school is optional and can be done any time from Settings.'},
   {q:'How do students get into a class?',a:'Three ways: the class code from the teacher, the class teacher picking them from the school’s student list, or the teacher adding them by email.'},
+  {q:'Can a parent see how their child is doing?',a:'Yes. The child shares an 8-character family code from Settings. The parent signs up as a Parent, types the code, and sees attendance and which topics are finished. Parents cannot change anything and cannot see notes or AI chats. The child can remove a parent at any time.'},
   {q:'Who pays for the AI?',a:'Students add their own free Gemini key (or Groq, OpenAI, Anthropic, or any compatible service). Teachers and schools never need a key. A school can turn the AI helper off for its students.'},
   {q:'Can one class have several teachers?',a:'Yes. A class has one class teacher who takes the daily attendance, and every subject can have its own teacher who looks after that subject’s topics, progress and attendance.'},
 ];
@@ -105,7 +108,7 @@ function LandingPage(){
     <section id="who" className="reveal max-w-6xl mx-auto px-4 sm:px-6 py-20" style={{scrollMarginTop:72}}>
       <h2 className="font-display font-bold text-3xl sm:text-4xl text-center mb-3">Who are you?</h2>
       <p className="text-mut text-center mb-10">Pick one to create your account. You can always sign in later from the top bar.</p>
-      <div className="grid md:grid-cols-3 gap-5">{DOORS.map(d=><DoorCard key={d.role} d={d} onPick={pick}/>)}</div>
+      <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-5">{DOORS.map(d=><DoorCard key={d.role} d={d} onPick={pick}/>)}</div>
     </section>
 
     <section id="how" className="reveal max-w-6xl mx-auto px-4 sm:px-6 py-16" style={{scrollMarginTop:72}}>
@@ -122,7 +125,7 @@ function LandingPage(){
       <div className="card p-8 sm:p-10 mesh grain relative overflow-hidden">
         <h2 className="font-display font-bold text-3xl text-center mb-3 relative">Private by design</h2>
         <p className="text-mut text-center mb-8 relative">Everyone sees exactly what their job needs — no more.</p>
-        <div className="grid md:grid-cols-3 gap-4 relative">{PRIVACY.map(p=><div key={p.title} className="rounded-2xl p-5 bg-surface border border-line">
+        <div className="grid md:grid-cols-2 lg:grid-cols-4 gap-4 relative">{PRIVACY.map(p=><div key={p.title} className="rounded-2xl p-5 bg-surface border border-line">
           <Icon name={p.icon} size={20} className="text-cyan mb-3"/><div className="font-display font-semibold mb-1.5">{p.title}</div><p className="text-sm text-mut">{p.body}</p></div>)}</div>
       </div>
     </section>

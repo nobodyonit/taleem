@@ -2,12 +2,13 @@
 
 Schools, teachers and students in one place.
 
-- **Three kinds of account:** Student, Teacher and School (the school's office or principal). Any email works; no official `@edu.pk` email is needed.
+- **Four kinds of account:** Student, Teacher, School (the school's office or principal) and Parent. Any email works; no official `@edu.pk` email is needed.
 - **Schools:** a school gets a **teacher code** and a **student code**. Teachers and students join with them (at sign-up or later in Settings). The school can require its approval, keep a **pre-approved list**, pause or remove people, post **announcements**, see **attendance summaries** for every class, and turn the **AI helper** on or off for its students. Joining a school is optional — everyone can use the app on their own.
 - **Classes:** a class has one **class teacher** (class list and daily attendance) and can have **subject teachers**. Each subject has its own teacher, who writes its topics and is the **only teacher who sees students' progress and attendance in that subject**.
 - **Adding students:** with the 6-letter class code, by the class teacher picking them from the school's student list, or by email.
 - **Subjects for chosen students:** a subject can be for the whole class or for selected students only.
 - **Students** see their teachers' subjects and topics appear by themselves, mark topics as learned, see their own attendance, and ask the **AI helper** about a topic with their own free key (Gemini, Groq, OpenAI, Anthropic or any OpenAI-compatible service). Teachers and schools never need a key.
+- **Parents:** a student has a private 8-character **family code** (Settings → Family code). A parent signs up as **Parent** and types it to follow that child. They see **attendance** and **which topics are finished** (titles only) — nothing else, and they can't change anything. The student can remove a parent or make a new code at any time.
 - **Privacy:** every rule is enforced by the database (Row Level Security), not just the screens. The school sees counts and percentages, never lesson-by-lesson progress.
 
 ---
@@ -68,6 +69,7 @@ Click **Save**.
 5. **Student:** in a third browser, sign up as **Student** with the student code. Add a free Gemini or Groq key, or skip it.
 6. **Teacher:** open the class → **Students → Add from school list**, then **Subjects & topics → Add subject → Add topic**.
 7. **Student:** open **My Classes**. The class, subject and topic are there. Open the topic and try **Explain it simply**.
+8. **Parent:** as the student, open **Settings → Family code** and copy the code. In a fourth browser, sign up as **Parent**, paste the code, and check that attendance and finished topics show up.
 
 **Free AI keys for students**
 - Gemini: <https://aistudio.google.com/apikey> (keys look like `AIza…` or `AQ.…`)
@@ -113,4 +115,5 @@ npm run dev
 | Sign-up asks you to check your email | Turn off "Confirm email" (Step 1.4), or confirm the email and sign in. |
 | A teacher can't see the school's classes | The school must approve them first (School → People → Waiting). |
 | A student gets "This class is only for students of its school" | They need to join the school first (Settings → My school), or the school can allow outside students in School settings. |
+| A parent says the family code is wrong | Codes are 8 letters/numbers. If the student made a **New code**, the old one stops working for new parents; ask for the current one. |
 | Students' AI keys stopped working after a change | `KEY_ENCRYPTION_SECRET` was changed. Put the old value back, or students add their keys again. |

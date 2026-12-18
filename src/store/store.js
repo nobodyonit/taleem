@@ -110,12 +110,12 @@ const store=(()=>{
     try{
       let{data,error}=await client.from('accounts').select('role').eq('id',user.id).maybeSingle();
       if(error)throw error;
-      if(!data){const mr=user.user_metadata&&user.user_metadata.role;const want=(mr==='teacher'||mr==='school')?mr:'student';
+      if(!data){const mr=user.user_metadata&&user.user_metadata.role;const want=(mr==='teacher'||mr==='school'||mr==='parent')?mr:'student';
         const r=await client.rpc('ensure_account',{p_role:want});if(r.error)throw r.error;data={role:r.data};}
-      role=(data.role==='teacher'||data.role==='school')?data.role:'student';roleKnown=true;
+      role=(data.role==='teacher'||data.role==='school'||data.role==='parent')?data.role:'student';roleKnown=true;
       try{localStorage.setItem('ll-role-'+user.id,role);}catch(_){}
     }catch(e){console.warn('[role] could not load',e.message||e);
-      try{const c=localStorage.getItem('ll-role-'+user.id);if(c==='teacher'||c==='student'||c==='school'){role=c;roleKnown=true;}}catch(_){}}
+      try{const c=localStorage.getItem('ll-role-'+user.id);if(c==='teacher'||c==='student'||c==='school'||c==='parent'){role=c;roleKnown=true;}}catch(_){}}
   }
   async function enterCloud(session){
     sb=client;cloudSession=session;keysState=null;modelCache.clear();if(hosted&&hosted.providers)providers=hosted.providers;
@@ -163,7 +163,7 @@ const store=(()=>{
     /* ---- hosted accounts (Supabase Auth) ---- */
     async hostedSignUp(f){ if(!client)throw new Error('Accounts are unavailable right now.');
       const email=f.email.toLowerCase().trim();
-      const{data,error}=await client.auth.signUp({email,password:f.password,options:{emailRedirectTo:location.origin+location.pathname,data:{role:(f.role==='teacher'||f.role==='school')?f.role:'student',name:f.name.trim(),university:(f.university||'').trim(),degree:f.degree,semester:f.semester,learning_style:f.learning_style}}});
+      const{data,error}=await client.auth.signUp({email,password:f.password,options:{emailRedirectTo:location.origin+location.pathname,data:{role:(f.role==='teacher'||f.role==='school'||f.role==='parent')?f.role:'student',name:f.name.trim(),university:(f.university||'').trim(),degree:f.degree,semester:f.semester,learning_style:f.learning_style}}});
       if(error)throw error;
       if(data.user&&Array.isArray(data.user.identities)&&data.user.identities.length===0)throw new Error('An account with this email already exists. Sign in instead.');
       // Keys are never stored in the browser: they are sent straight to /api/keys once a session exists.

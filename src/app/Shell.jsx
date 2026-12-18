@@ -23,9 +23,13 @@ const SCHOOL_NAV=[
   {group:'School',items:[{path:'dashboard',label:'Dashboard',icon:'dashboard'},{path:'people',label:'People',icon:'user'},{path:'classes',label:'Classes',icon:'library'},{path:'news',label:'Announcements',icon:'bell'}]},
   {group:'Account',items:[{path:'school',label:'School settings',icon:'shield'},{path:'settings',label:'Settings',icon:'settings'}]},
 ];
-const navFor=(role)=>role==='teacher'?TEACHER_NAV:role==='school'?SCHOOL_NAV:NAV;
-const PAGE_TITLES={...Object.fromEntries([...NAV,...TEACHER_NAV,...SCHOOL_NAV].flatMap(g=>g.items.map(i=>[i.path,i.label]))),class:'Class'};
-const isActivePath=(cur,path)=>cur==='/app/'+path||(path==='classes'&&cur==='/app/class');
+const PARENT_NAV=[
+  {group:'My family',items:[{path:'dashboard',label:'My children',icon:'user'}]},
+  {group:'Account',items:[{path:'profile',label:'Profile',icon:'user'},{path:'settings',label:'Settings',icon:'settings'}]},
+];
+const navFor=(role)=>role==='teacher'?TEACHER_NAV:role==='school'?SCHOOL_NAV:role==='parent'?PARENT_NAV:NAV;
+const PAGE_TITLES={...Object.fromEntries([...NAV,...TEACHER_NAV,...SCHOOL_NAV,...PARENT_NAV].flatMap(g=>g.items.map(i=>[i.path,i.label]))),class:'Class',child:'My child'};
+const isActivePath=(cur,path)=>cur==='/app/'+path||(path==='classes'&&cur==='/app/class')||(path==='dashboard'&&cur==='/app/child');
 function NestMark({size=34}){
   return <svg width={size} height={size} viewBox="0 0 40 40" aria-hidden="true" className="shrink-0">
     <rect width="40" height="40" rx="11" fill="#0D8576"/>
@@ -98,13 +102,13 @@ function BellMenu(){
   </div>;
 }
 function AvatarMenu(){
-  const{profile,nav,signOut}=useApp();const[open,setOpen]=useState(false);const ref=useRef(null);useOutside(ref,()=>setOpen(false));
+  const{profile,nav,signOut,role}=useApp();const[open,setOpen]=useState(false);const ref=useRef(null);useOutside(ref,()=>setOpen(false));
   const item=(icon,label,fn)=> <button className="w-full flex items-center gap-2.5 px-4 py-2.5 text-sm hover:bg-surface2 text-left" onClick={()=>{setOpen(false);fn();}}><Icon name={icon} size={15} className="text-mut"/>{label}</button>;
   return <div className="relative" ref={ref}>
     <button onClick={()=>setOpen(o=>!o)} className="rounded-full focus-ring hover:ring-2 hover:ring-violet/50 transition-shadow" aria-label="Account menu"><Avatar profile={profile} size={32}/></button>
     {open&&<div className="absolute right-0 top-full mt-2 w-64 card pop-in z-[45] overflow-hidden">
       <div className="px-4 py-3 border-b border-line flex items-center gap-3"><Avatar profile={profile} size={38}/>
-        <div className="min-w-0"><div className="font-semibold text-sm truncate">{profile?.name}</div><div className="text-[11px] text-mut truncate">{profile?.university||'Student'}</div></div></div>
+        <div className="min-w-0"><div className="font-semibold text-sm truncate">{profile?.name}</div><div className="text-[11px] text-mut truncate">{role==='parent'?'Parent':profile?.university||'Student'}</div></div></div>
       {profile?.demo&&<div className="px-4 py-2 text-[11px] font-semibold flex items-center gap-1.5" style={{color:'var(--amber-t)',background:hexA(PALETTE.amber,0.08)}}><Icon name="sparkles" size={12}/>Demo workspace · sample data</div>}
       {item('user','Profile',()=>nav('/app/profile'))}
       {item('settings','Settings',()=>nav('/app/settings'))}
@@ -172,7 +176,7 @@ function SidebarContent({onNavigate}){
       </div>)}
     </nav>
     <div className="px-4 py-4 border-t border-line flex items-center gap-2.5">
-      <Avatar profile={profile} size={30}/><div className="min-w-0 flex-1"><div className="text-xs font-semibold truncate">{profile?.name}</div><div className="text-[10px] text-mut truncate">{role==='teacher'?'Teacher':role==='school'?'School account':profile?.demo?'Demo workspace':'Semester '+profile?.semester}</div></div>
+      <Avatar profile={profile} size={30}/><div className="min-w-0 flex-1"><div className="text-xs font-semibold truncate">{profile?.name}</div><div className="text-[10px] text-mut truncate">{role==='teacher'?'Teacher':role==='school'?'School account':role==='parent'?'Parent':profile?.demo?'Demo workspace':'Semester '+profile?.semester}</div></div>
     </div>
   </div>;
 }
@@ -182,7 +186,7 @@ function Shell({children}){
   useEffect(()=>{const h=e=>{if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'){e.preventDefault();setPalette(p=>!p);}};document.addEventListener('keydown',h);return()=>document.removeEventListener('keydown',h);},[]);
   const mainRef=useRef(null);
   useEffect(()=>{mainRef.current&&mainRef.current.scrollTo(0,0);setDrawer(false);},[route.path]);
-  const tabs=role==='school'?[{path:'dashboard',icon:'dashboard',label:'Home'},{path:'people',icon:'user',label:'People'},{path:'classes',icon:'library',label:'Classes'},{path:'more',icon:'menu',label:'More'}]:role==='teacher'?[{path:'dashboard',icon:'dashboard',label:'Home'},{path:'classes',icon:'library',label:'Classes'},{path:'profile',icon:'user',label:'Profile'},{path:'more',icon:'menu',label:'More'}]:[{path:'dashboard',icon:'dashboard',label:'Home'},{path:'learn',icon:'cap',label:'Learn'},{path:'deadlines',icon:'calendar',label:'Due'},{path:'classes',icon:'library',label:'Classes'},{path:'assistant',icon:'chat',label:'Chat'},{path:'more',icon:'menu',label:'More'}];
+  const tabs=role==='parent'?[{path:'dashboard',icon:'user',label:'Children'},{path:'profile',icon:'user',label:'Profile'},{path:'more',icon:'menu',label:'More'}]:role==='school'?[{path:'dashboard',icon:'dashboard',label:'Home'},{path:'people',icon:'user',label:'People'},{path:'classes',icon:'library',label:'Classes'},{path:'more',icon:'menu',label:'More'}]:role==='teacher'?[{path:'dashboard',icon:'dashboard',label:'Home'},{path:'classes',icon:'library',label:'Classes'},{path:'profile',icon:'user',label:'Profile'},{path:'more',icon:'menu',label:'More'}]:[{path:'dashboard',icon:'dashboard',label:'Home'},{path:'learn',icon:'cap',label:'Learn'},{path:'deadlines',icon:'calendar',label:'Due'},{path:'classes',icon:'library',label:'Classes'},{path:'assistant',icon:'chat',label:'Chat'},{path:'more',icon:'menu',label:'More'}];
   return <div className="h-full flex">
     <aside className="hidden lg:block w-60 shrink-0 border-r border-line bg-surface"><SidebarContent/></aside>
     <Drawer open={drawer} onClose={()=>setDrawer(false)} title="Navigate" side="left" width="max-w-[280px]"><div className="-mx-5 -my-4 h-full"><SidebarContent onNavigate={()=>setDrawer(false)}/></div></Drawer>

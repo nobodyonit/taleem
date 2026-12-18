@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { MySchoolSection } from '../school/ui.jsx';
+import { FamilyCodeSection } from '../parent/ui.jsx';
 import { runDiagnostics } from '../app/diagnostics.js';
 import { LEVELS } from '../data/library.js';
 import { Sound } from '../lib/sound.js';
@@ -36,6 +37,7 @@ function SettingsPage(){
   return <div className="max-w-3xl">
     <PageHead title="Settings" sub="Preferences save to your account and follow you across devices"/>
     {store.engine==='cloud'&&<Section icon="shield" title="My school" sub="Optional. Join your school with its student code to see its classes and news."><MySchoolSection role="student"/></Section>}
+    {store.engine==='cloud'&&<Section icon="user" title="Family code" sub="Optional. Let a parent follow your attendance and progress."><FamilyCodeSection/></Section>}
     <Section icon="sun" title="Appearance" sub="Dark, light, or follow your system — stored in the database, not the browser.">
       <div className="grid grid-cols-3 gap-2 mb-4">
         {[{v:'dark',label:'Dark',icon:'moon',bg:'#0C1413',s:'#121C1A'},{v:'light',label:'Light',icon:'sun',bg:'#F6F4EE',s:'#FFFFFF'},{v:'system',label:'System',icon:'monitor',bg:'linear-gradient(120deg,#0C1413 50%,#F6F4EE 50%)',s:'#0D8576'}].map(t=>

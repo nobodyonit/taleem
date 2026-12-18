@@ -31,6 +31,11 @@ const nice={
   'only-students':'Only student accounts can join a class.',
   'not-your-class':'That is not your class.',
   'not-allowed':'You do not have access to this.',
+  'only-parents':'Only parent accounts can follow a child.',
+  'invalid-family-code':'That family code is not right. Ask your child for the current code (Settings → Family code).',
+  'already-following':'You already follow this child.',
+  'too-many-children':'You can follow up to 8 children.',
+  'not-your-child':'You do not follow this child.',
 };
 function fail(error){
   const m=String((error&&error.message)||'');
