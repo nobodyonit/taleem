@@ -1,3 +1,4 @@
+import { AssignmentsTab, NextClassCard, TimetableTab } from '../classroom/schedule.jsx';
 import React, { useEffect, useMemo, useState } from 'react';
 import { Classroom, attendanceStats } from '../classroom/api.js';
 import { ATT_TARGET_KEY, CodeBadge, ListSkel, LoadError, RichText, STATUS, colorOf, getTarget, pctColor, safeUrl, useAsync } from '../classroom/ui.jsx';
@@ -9,6 +10,7 @@ import { Sound } from '../lib/sound.js';
 import { SettingsSection } from './Settings.jsx';
 import { AddStudentsBar, MySchoolSection, SchoolNewsStrip, StaffPanel } from '../school/ui.jsx';
 import { QuestionEditor } from '../classroom/quiz.jsx';
+import { ChangePasswordForm } from '../ui/ChangePassword.jsx';
 import { TestsTab } from '../classroom/tests.jsx';
 
 /* ================= TEACHER SIDE (classes, subjects & topics, students, attendance) — no AI key needed ================= */
@@ -32,6 +34,7 @@ function TeacherDashboard(){
     <PageHead title={'Welcome, '+((profile&&profile.name)||'teacher').split(' ')[0]} sub="Your classes, lessons and attendance. Students see what you publish automatically."
       actions={<Btn variant="p" icon="plus" onClick={()=>nav('/app/classes',{new:true})}>New class</Btn>}/>
     <SchoolNewsStrip role="teacher"/>
+    <NextClassCard role="teacher"/>
     {loading&&!data?<ListSkel n={3}/>:error?<LoadError error={error} onRetry={reload}/>:<>
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-6">
         {[{l:'Classes',v:data.classes.length,i:'library',c:'violet'},{l:'Students',v:students,i:'user',c:'cyan'},{l:'Subjects',v:data.subjects,i:'book',c:'mint'},{l:'Schools',v:schools,i:'shield',c:'amber'}].map(x=>
@@ -371,8 +374,8 @@ function TeacherClass(){
     <button className="text-xs text-mut hover:text-ink mb-2 flex items-center gap-1" onClick={()=>nav('/app/classes')}><Icon name="arrowR" size={11} style={{transform:'rotate(180deg)'}}/>All classes</button>
     <PageHead title={klass.name+(klass.section?' · '+klass.section:'')} sub={[klass.teacher_name?'Class teacher: '+(klass.teacher_id===store.uid?'you':klass.teacher_name):'No class teacher yet',klass.academic_year].filter(Boolean).join(' · ')}
       actions={ct?<><CodeBadge code={klass.join_code}/><Btn size="sm" variant="ghost" icon="refresh" loading={busy} onClick={regen}>New code</Btn><IBtn icon="pencil" label="Edit class" onClick={()=>setEdit(true)}/><IBtn icon="trash" label="Delete class" onClick={()=>setDel(true)}/></>:<PartChip part={klass.my_part}/>}/>
-    <div className="mb-5 overflow-x-auto"><Seg options={[{value:'content',label:'Subjects & topics',icon:'book'},{value:'students',label:'Students',icon:'user'},{value:'enroll',label:'Who studies what',icon:'layers'},{value:'teachers',label:'Teachers',icon:'library'},{value:'tests',label:'Tests',icon:'timer'},{value:'attendance',label:'Attendance',icon:'checkCircle'},{value:'report',label:'Report',icon:'bars'}]} value={tab} onChange={setTab}/></div>
-    {tab==='content'&&<ContentTab cls={klass}/>}{tab==='students'&&<StudentsTab cls={klass}/>}{tab==='enroll'&&<EnrollmentTab cls={klass}/>}{tab==='teachers'&&<StaffPanel klass={klass} canManage={ct} onChange={()=>reload(true)}/>}{tab==='tests'&&<TestsTab cls={klass}/>}{tab==='attendance'&&<AttendanceTab cls={klass}/>}{tab==='report'&&<ReportTab cls={klass}/>}
+    <div className="mb-5 overflow-x-auto"><Seg options={[{value:'content',label:'Subjects & topics',icon:'book'},{value:'students',label:'Students',icon:'user'},{value:'enroll',label:'Who studies what',icon:'layers'},{value:'teachers',label:'Teachers',icon:'library'},{value:'timetable',label:'Timetable',icon:'calendar'},{value:'assign',label:'Assignments',icon:'list'},{value:'tests',label:'Tests',icon:'timer'},{value:'attendance',label:'Attendance',icon:'checkCircle'},{value:'report',label:'Report',icon:'bars'}]} value={tab} onChange={setTab}/></div>
+    {tab==='content'&&<ContentTab cls={klass}/>}{tab==='students'&&<StudentsTab cls={klass}/>}{tab==='enroll'&&<EnrollmentTab cls={klass}/>}{tab==='teachers'&&<StaffPanel klass={klass} canManage={ct} onChange={()=>reload(true)}/>}{tab==='timetable'&&<TimetableTab cls={klass} canEdit={ct}/>}{tab==='assign'&&<AssignmentsTab cls={klass}/>}{tab==='tests'&&<TestsTab cls={klass}/>}{tab==='attendance'&&<AttendanceTab cls={klass}/>}{tab==='report'&&<ReportTab cls={klass}/>}
     <ClassModal open={edit} onClose={()=>setEdit(false)} existing={klass} onSaved={()=>reload(true)}/>
     <Modal open={del} onClose={()=>setDel(false)} title="Delete this class?" footer={<><Btn variant="ghost" onClick={()=>setDel(false)}>Cancel</Btn><Btn variant="danger" icon="trash" loading={busy} onClick={remove}>Delete class</Btn></>}>
       <p className="text-sm text-mut">“{klass.name}” and everything in it (subjects, topics, students’ membership and all attendance) will be deleted for good. Students will lose access immediately.</p></Modal>
@@ -402,6 +405,7 @@ function TeacherSettings(){
       <div className="flex items-center justify-between mt-4"><div className="text-sm font-semibold">Sound</div><Toggle checked={settings.sound} onChange={v=>updateSettings({sound:v})} label="Sound"/></div></SettingsSection>
     {role==='teacher'&&<SettingsSection icon="shield" title="My schools" sub="Join your school with its teacher code. You can teach in more than one school."><MySchoolSection role="teacher"/></SettingsSection>}
     <SettingsSection icon="key" title="AI keys" sub={role==='school'?'Schools do not need an AI key. You can turn the AI helper on or off for your students in School settings.':'Teachers do not need an AI key. Students use their own keys when they ask the AI about your topics.'}><div className="text-xs text-mut">Nothing to set up here.</div></SettingsSection>
+    <SettingsSection icon="key" title="Change password" sub="Choose a new password for your account."><ChangePasswordForm/></SettingsSection>
     <SettingsSection icon="shield" title="Account" sub={session&&session.email}><Btn variant="ghost" icon="logout" onClick={signOut}>Sign out</Btn></SettingsSection></div>;
 }
 

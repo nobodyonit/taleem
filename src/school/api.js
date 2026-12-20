@@ -36,9 +36,9 @@ function parsePeopleList(text,role){
   const rows=[],bad=[],seen=new Set();
   String(text||'').split(/\r?\n/).forEach((line,i)=>{
     const t=line.trim();if(!t)return;
-    const parts=t.split(/\t|,|;/).map(x=>x.trim());
+    const parts=t.split(/\t|,|;/).map(x=>x.trim().replace(/^"+|"+$/g,'').trim());
     const ei=parts.findIndex(x=>/^\S+@\S+\.\S+$/.test(x));
-    if(ei<0){bad.push(i+1);return;}
+    if(ei<0){if(i===0&&/e-?mail/i.test(t))return;bad.push(i+1);return;}
     const email=parts[ei].toLowerCase();if(seen.has(email))return;seen.add(email);
     const rest=parts.filter((_,j)=>j!==ei);
     rows.push({email,role,name:(rest[0]||'').slice(0,80),roll_number:(rest[1]||'').slice(0,30),grade:(rest[2]||'').slice(0,40)});

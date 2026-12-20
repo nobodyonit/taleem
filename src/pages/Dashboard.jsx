@@ -1,3 +1,4 @@
+import { NextClassCard, StudentSchoolCards } from '../classroom/schedule.jsx';
 import React, { useEffect, useMemo, useState } from 'react';
 import { topicsOfSubject } from '../data/library.js';
 import { PALETTE, cls, dayKey, dueInfo, fmtDate, fmtRel, hexA } from '../lib/utils.js';
@@ -79,6 +80,7 @@ function DashboardPage(){
       <Icon name="sparkles" size={16} className="text-amber"/><span className="text-sm flex-1">You're exploring <b>Ayesha Khan's demo workspace</b> — every record is sample data you can edit freely.</span>
       <Btn size="sm" variant="p" onClick={()=>nav('/register')}>Start fresh account</Btn></div>}
     <OnboardingCard/>
+    {store.engine==='cloud'&&<><NextClassCard role="student"/><StudentSchoolCards/></>}
     <div className="flex flex-wrap items-end justify-between gap-3 mb-6">
       <div><h1 className="font-display font-bold text-2xl sm:text-3xl">{greet}, <span className="grad-text">{name}</span></h1>
         <p className="text-sm text-mut mt-1">{new Date().toLocaleDateString('en-US',{weekday:'long',month:'long',day:'numeric',year:'numeric'})}</p></div>

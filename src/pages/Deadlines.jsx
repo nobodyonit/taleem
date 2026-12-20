@@ -1,3 +1,4 @@
+import { ClassWorkStrip } from '../classroom/schedule.jsx';
 import React, { useEffect, useMemo, useState } from 'react';
 import { Sound } from '../lib/sound.js';
 import { PALETTE, cls, dayKey, dueInfo, fmtDateFull, hexA, toLocalInput } from '../lib/utils.js';
@@ -121,6 +122,7 @@ function DeadlinesPage(){
     <PageHead title="Deadline Manager" sub={overdue.length?overdue.length+' overdue need attention':'Everything is on schedule'} actions={<>
       <Seg options={[{value:'list',label:'List',icon:'list'},{value:'calendar',label:'Calendar',icon:'calDays'}]} value={view} onChange={setView}/>
       <Btn variant="p" icon="plus" onClick={()=>setModal({})}>New deadline</Btn></>}/>
+    <ClassWorkStrip/>
     <div className="flex flex-wrap items-center gap-2 mb-3">
       <SearchBox value={q} onChange={setQ} placeholder="Search deadlines…" className="w-full sm:w-56"/>
       <select className="inp !w-auto !py-2 !text-xs" value={status} onChange={e=>setStatus(e.target.value)} aria-label="Filter status"><option value="all">All statuses</option><option value="todo">To do</option><option value="doing">In progress</option><option value="done">Done</option></select>

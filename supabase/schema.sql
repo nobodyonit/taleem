@@ -255,10 +255,14 @@ create table if not exists public.organizations (
   approve_students        boolean     not null default false,
   allow_ai                boolean     not null default true,
   teachers_create_classes boolean     not null default true,
+  messaging_on            boolean     not null default true,
   outside_students        boolean     not null default false,
   created_at              timestamptz not null default now(),
   updated_at              timestamptz not null default now()
 );
+
+-- added after the first release: older databases get the column here, before any function reads it
+alter table public.organizations add column if not exists messaging_on boolean not null default true;
 
 create or replace function public.gen_org_code() returns text
 language plpgsql volatile security definer set search_path = public as $$
@@ -704,7 +708,7 @@ language sql stable security definer set search_path = public as $$
     select json_build_object('id', o.id, 'name', o.name, 'kind', o.kind, 'city', o.city, 'my_role', 'admin', 'status', 'active',
       'teacher_code', o.teacher_code, 'student_code', o.student_code, 'teacher_code_on', o.teacher_code_on, 'student_code_on', o.student_code_on,
       'approve_teachers', o.approve_teachers, 'approve_students', o.approve_students, 'allow_ai', o.allow_ai,
-      'teachers_create_classes', o.teachers_create_classes, 'outside_students', o.outside_students) as x
+      'teachers_create_classes', o.teachers_create_classes, 'outside_students', o.outside_students, 'messaging_on', o.messaging_on) as x
     from public.organizations o where o.owner_id = auth.uid()
     union all
     select json_build_object('id', o.id, 'name', o.name, 'kind', o.kind, 'city', o.city, 'my_role', m.role, 'status', m.status,
@@ -1231,6 +1235,317 @@ begin
   return json_build_object('correct', v_correct, 'total', v_total);
 end $$;
 
+-- ---------- 6.7d Timetable, assignments, messages, fees, family codes for the school ----------
+create table if not exists public.timetable_slots (
+  id         uuid        primary key default gen_random_uuid(),
+  class_id   uuid        not null references public.classes (id) on delete cascade,
+  subject_id uuid,
+  title      text        not null default '' check (char_length(title) <= 80),
+  day        smallint    not null check (day between 1 and 7),          -- 1 = Monday ... 7 = Sunday
+  start_min  smallint    not null check (start_min between 0 and 1439),  -- minutes after midnight
+  end_min    smallint    not null check (end_min between 1 and 1440),
+  room       text        not null default '' check (char_length(room) <= 30),
+  created_at timestamptz not null default now(),
+  check (end_min > start_min),
+  check (subject_id is not null or char_length(btrim(title)) > 0),
+  foreign key (subject_id, class_id) references public.class_subjects (id, class_id) on delete cascade
+);
+create index if not exists timetable_class_idx on public.timetable_slots (class_id, day, start_min);
+
+create table if not exists public.assignments (
+  id         uuid        primary key default gen_random_uuid(),
+  class_id   uuid        not null,
+  subject_id uuid        not null,
+  title      text        not null check (char_length(btrim(title)) between 1 and 150),
+  details    text        not null default '' check (char_length(details) <= 2000),
+  link       text        not null default '' check (char_length(link) <= 500),
+  kind       text        not null default 'task' check (kind in ('task','quiz')),
+  topic_id   uuid        references public.class_topics (id) on delete cascade,   -- a 'quiz' assignment points at a topic's quiz
+  due_at     timestamptz not null,
+  created_by uuid        default auth.uid() references public.accounts (id) on delete set null,
+  created_at timestamptz not null default now(),
+  check (kind <> 'quiz' or topic_id is not null),
+  foreign key (subject_id, class_id) references public.class_subjects (id, class_id) on delete cascade
+);
+create index if not exists assignments_class_idx on public.assignments (class_id, due_at);
+
+create table if not exists public.assignment_done (
+  assignment_id uuid        not null references public.assignments (id) on delete cascade,
+  class_id      uuid        not null,
+  student_id    uuid        not null default auth.uid(),
+  note          text        not null default '' check (char_length(note) <= 300),   -- e.g. a Drive link to the work
+  done_at       timestamptz not null default now(),
+  primary key (assignment_id, student_id),
+  foreign key (class_id, student_id) references public.class_members (class_id, student_id) on delete cascade
+);
+
+create or replace function public.teaches_assignment(aid uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from public.assignments a where a.id = aid and public.teaches_subject(a.subject_id)) $$;
+create or replace function public.can_see_assignment(aid uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from public.assignments a where a.id = aid and a.kind = 'task' and public.can_see_subject(a.subject_id)) $$;
+create or replace function public.assignment_done_fill() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  select class_id into new.class_id from public.assignments where id = new.assignment_id;
+  return new;
+end $$;
+drop trigger if exists assignment_done_fill on public.assignment_done;
+create trigger assignment_done_fill before insert on public.assignment_done for each row execute function public.assignment_done_fill();
+
+-- Private messages: a thread is (class, student, party, teacher). The party is the student or one linked parent.
+create table if not exists public.messages (
+  id         uuid        primary key default gen_random_uuid(),
+  class_id   uuid        not null references public.classes (id) on delete cascade,
+  student_id uuid        not null references public.accounts (id) on delete cascade,
+  party_id   uuid        not null references public.accounts (id) on delete cascade,
+  teacher_id uuid        not null references public.accounts (id) on delete cascade,
+  sender_id  uuid        not null references public.accounts (id) on delete cascade,
+  body       text        not null check (char_length(btrim(body)) between 1 and 1000),
+  created_at timestamptz not null default now(),
+  read_at    timestamptz,
+  check (sender_id in (party_id, teacher_id))
+);
+create index if not exists messages_teacher_idx on public.messages (teacher_id, created_at desc);
+create index if not exists messages_party_idx   on public.messages (party_id, created_at desc);
+create index if not exists messages_class_idx   on public.messages (class_id, created_at desc);
+
+create or replace function public.msg_ok(cid uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select not exists (select 1 from public.classes c join public.organizations o on o.id = c.org_id where c.id = cid and not o.messaging_on) $$;
+
+create or replace function public.send_message(p_class uuid, p_student uuid, p_party uuid, p_teacher uuid, p_body text) returns json
+language plpgsql security definer set search_path = public as $$
+declare me uuid := auth.uid(); v_id uuid; b text := btrim(coalesce(p_body, ''));
+begin
+  if me is null or me not in (p_party, p_teacher) then raise exception 'not-allowed' using errcode = '42501'; end if;
+  if char_length(b) = 0 or char_length(b) > 1000 then raise exception 'invalid' using errcode = 'P0001'; end if;
+  if not public.msg_ok(p_class) then raise exception 'messaging-off' using errcode = 'P0001'; end if;
+  if not exists (select 1 from public.classes c where c.id = p_class and (c.teacher_id = p_teacher
+       or exists (select 1 from public.class_teachers t where t.class_id = c.id and t.teacher_id = p_teacher))) then raise exception 'not-allowed' using errcode = '42501'; end if;
+  if not exists (select 1 from public.class_members where class_id = p_class and student_id = p_student) then raise exception 'not-allowed' using errcode = '42501'; end if;
+  if p_party <> p_student and not exists (select 1 from public.parent_links where parent_id = p_party and student_id = p_student) then raise exception 'not-allowed' using errcode = '42501'; end if;
+  if not public.class_ok_for(p_class, me) then raise exception 'not-allowed' using errcode = '42501'; end if;
+  if (select count(*) from public.messages where sender_id = me and created_at > now() - interval '1 hour') >= 40 then raise exception 'too-many-messages' using errcode = 'P0001'; end if;
+  insert into public.messages (class_id, student_id, party_id, teacher_id, sender_id, body) values (p_class, p_student, p_party, p_teacher, me, b) returning id into v_id;
+  return json_build_object('id', v_id);
+end $$;
+
+create or replace function public.mark_thread_read(p_class uuid, p_student uuid, p_party uuid, p_teacher uuid) returns void
+language sql security definer set search_path = public as $$
+  update public.messages set read_at = now()
+  where class_id = p_class and student_id = p_student and party_id = p_party and teacher_id = p_teacher
+    and sender_id <> auth.uid() and read_at is null and auth.uid() in (party_id, teacher_id) $$;
+
+-- My conversations, newest first (or, for the school's admin, every conversation of one school's classes).
+create or replace function public.message_threads(p_org uuid default null) returns json
+language plpgsql stable security definer set search_path = public as $$
+begin
+  if p_org is not null and not public.is_org_admin(p_org) then raise exception 'not-allowed' using errcode = '42501'; end if;
+  return coalesce((select json_agg(t order by (t->>'last_at') desc) from (
+    select json_build_object('class_id', m.class_id, 'class_name', c.name, 'student_id', m.student_id, 'student_name', st.display_name,
+      'party_id', m.party_id, 'party_name', pa.display_name, 'teacher_id', m.teacher_id, 'teacher_name', te.display_name,
+      'last_at', max(m.created_at), 'last_body', (array_agg(m.body order by m.created_at desc))[1], 'count', count(*),
+      'unread', count(*) filter (where m.sender_id <> auth.uid() and m.read_at is null and auth.uid() in (m.party_id, m.teacher_id))) as t
+    from public.messages m
+      join public.classes c on c.id = m.class_id
+      join public.accounts st on st.id = m.student_id join public.accounts pa on pa.id = m.party_id join public.accounts te on te.id = m.teacher_id
+    where (p_org is null and auth.uid() in (m.party_id, m.teacher_id)) or (p_org is not null and c.org_id = p_org)
+    group by m.class_id, c.name, m.student_id, st.display_name, m.party_id, pa.display_name, m.teacher_id, te.display_name) q), '[]'::json);
+end $$;
+
+-- Who I may start a conversation with.
+create or replace function public.message_contacts() returns json
+language plpgsql stable security definer set search_path = public as $$
+declare me uuid := auth.uid(); r text := public.my_role(); res json;
+begin
+  if r = 'student' then
+    select coalesce(json_agg(json_build_object('class_id', c.id, 'class_name', c.name, 'student_id', me, 'student_name', null, 'party_id', me, 'teacher_id', tt.tid, 'teacher_name', a.display_name, 'label', 'Teacher ' || a.display_name)), '[]'::json) into res
+    from public.class_members cm join public.classes c on c.id = cm.class_id and public.msg_ok(c.id)
+      cross join lateral (select c.teacher_id as tid where c.teacher_id is not null union select t.teacher_id from public.class_teachers t where t.class_id = c.id) tt
+      join public.accounts a on a.id = tt.tid
+    where cm.student_id = me;
+  elsif r = 'parent' then
+    select coalesce(json_agg(json_build_object('class_id', c.id, 'class_name', c.name, 'student_id', l.student_id, 'student_name', s.display_name, 'party_id', me, 'teacher_id', tt.tid, 'teacher_name', a.display_name, 'label', 'Teacher ' || a.display_name || ' (about ' || s.display_name || ')')), '[]'::json) into res
+    from public.parent_links l join public.accounts s on s.id = l.student_id
+      join public.class_members cm on cm.student_id = l.student_id join public.classes c on c.id = cm.class_id and public.msg_ok(c.id)
+      cross join lateral (select c.teacher_id as tid where c.teacher_id is not null union select t.teacher_id from public.class_teachers t where t.class_id = c.id) tt
+      join public.accounts a on a.id = tt.tid
+    where l.parent_id = me;
+  elsif r = 'teacher' then
+    select coalesce(json_agg(x), '[]'::json) into res from (
+      select json_build_object('class_id', c.id, 'class_name', c.name, 'student_id', cm.student_id, 'student_name', s.display_name, 'party_id', cm.student_id, 'teacher_id', me, 'teacher_name', null, 'label', s.display_name) as x
+      from public.classes c join public.class_members cm on cm.class_id = c.id join public.accounts s on s.id = cm.student_id
+      where public.msg_ok(c.id) and (c.teacher_id = me or exists (select 1 from public.class_teachers t where t.class_id = c.id and t.teacher_id = me))
+      union all
+      select json_build_object('class_id', c.id, 'class_name', c.name, 'student_id', cm.student_id, 'student_name', s.display_name, 'party_id', l.parent_id, 'teacher_id', me, 'teacher_name', null, 'label', 'Parent of ' || s.display_name || ' (' || p.display_name || ')')
+      from public.classes c join public.class_members cm on cm.class_id = c.id join public.accounts s on s.id = cm.student_id
+        join public.parent_links l on l.student_id = cm.student_id join public.accounts p on p.id = l.parent_id
+      where public.msg_ok(c.id) and (c.teacher_id = me or exists (select 1 from public.class_teachers t where t.class_id = c.id and t.teacher_id = me))
+      limit 1500) q;
+  else res := '[]'::json; end if;
+  return res;
+end $$;
+
+-- Fees: the school records what is due and what was paid. No money moves through Taleem Nest.
+create sequence if not exists public.receipt_seq;
+create table if not exists public.fees (
+  id         uuid        primary key default gen_random_uuid(),
+  org_id     uuid        not null references public.organizations (id) on delete cascade,
+  student_id uuid        not null references public.accounts (id) on delete cascade,
+  class_id   uuid        references public.classes (id) on delete set null,
+  title      text        not null check (char_length(btrim(title)) between 1 and 100),
+  amount     integer     not null check (amount > 0 and amount <= 10000000),
+  due_date   date        not null,
+  created_by uuid        default auth.uid() references public.accounts (id) on delete set null,
+  created_at timestamptz not null default now()
+);
+create index if not exists fees_org_idx on public.fees (org_id, due_date);
+create index if not exists fees_student_idx on public.fees (student_id);
+create table if not exists public.fee_payments (
+  id          uuid        primary key default gen_random_uuid(),
+  fee_id      uuid        not null references public.fees (id) on delete cascade,
+  org_id      uuid        not null references public.organizations (id) on delete cascade,
+  amount      integer     not null check (amount > 0 and amount <= 10000000),
+  paid_on     date        not null default current_date,
+  method      text        not null default 'cash' check (method in ('cash','bank','online','other')),
+  note        text        not null default '' check (char_length(note) <= 200),
+  receipt_no  text        not null,
+  recorded_by uuid        default auth.uid() references public.accounts (id) on delete set null,
+  voided_at   timestamptz,
+  void_reason text        not null default '' check (char_length(void_reason) <= 200),
+  created_at  timestamptz not null default now()
+);
+create index if not exists fee_payments_fee_idx on public.fee_payments (fee_id);
+
+create or replace function public.create_fees(p_org uuid, p_class uuid, p_title text, p_amount integer, p_due date) returns integer
+language plpgsql security definer set search_path = public as $$
+declare n integer;
+begin
+  if not public.is_org_admin(p_org) then raise exception 'not-allowed' using errcode = '42501'; end if;
+  if p_amount is null or p_amount < 1 or p_amount > 10000000 or char_length(btrim(coalesce(p_title, ''))) = 0 or p_due is null then raise exception 'invalid' using errcode = 'P0001'; end if;
+  if p_class is not null and not exists (select 1 from public.classes where id = p_class and org_id = p_org) then raise exception 'not-allowed' using errcode = '42501'; end if;
+  insert into public.fees (org_id, student_id, class_id, title, amount, due_date)
+    select p_org, m.user_id, p_class, btrim(p_title), p_amount, p_due
+    from public.org_members m
+    where m.org_id = p_org and m.role = 'student' and m.status = 'active'
+      and (p_class is null or exists (select 1 from public.class_members cm where cm.class_id = p_class and cm.student_id = m.user_id))
+    limit 3000;
+  get diagnostics n = row_count;
+  return n;
+end $$;
+
+create or replace function public.record_payment(p_fee uuid, p_amount integer, p_method text, p_note text, p_paid_on date) returns json
+language plpgsql security definer set search_path = public as $$
+declare f public.fees; paid integer; v_no text; v_id uuid;
+begin
+  select * into f from public.fees where id = p_fee for update;
+  if not found or not public.is_org_admin(f.org_id) then raise exception 'not-allowed' using errcode = '42501'; end if;
+  if p_amount is null or p_amount < 1 then raise exception 'invalid' using errcode = 'P0001'; end if;
+  select coalesce(sum(amount), 0) into paid from public.fee_payments where fee_id = p_fee and voided_at is null;
+  if paid + p_amount > f.amount then raise exception 'overpaid' using errcode = 'P0001'; end if;
+  v_no := 'R-' || to_char(nextval('public.receipt_seq'), 'FM000000');
+  insert into public.fee_payments (fee_id, org_id, amount, paid_on, method, note, receipt_no)
+    values (p_fee, f.org_id, p_amount, coalesce(p_paid_on, current_date), coalesce(nullif(p_method, ''), 'cash'), left(coalesce(p_note, ''), 200), v_no) returning id into v_id;
+  return json_build_object('id', v_id, 'receipt_no', v_no);
+end $$;
+
+create or replace function public.void_payment(p_payment uuid, p_reason text) returns void
+language plpgsql security definer set search_path = public as $$
+declare pm public.fee_payments;
+begin
+  select * into pm from public.fee_payments where id = p_payment;
+  if not found or not public.is_org_admin(pm.org_id) then raise exception 'not-allowed' using errcode = '42501'; end if;
+  update public.fee_payments set voided_at = now(), void_reason = left(coalesce(p_reason, ''), 200) where id = p_payment and voided_at is null;
+end $$;
+
+create or replace function public.delete_fee(p_fee uuid) returns void
+language plpgsql security definer set search_path = public as $$
+declare f public.fees;
+begin
+  select * into f from public.fees where id = p_fee;
+  if not found or not public.is_org_admin(f.org_id) then raise exception 'not-allowed' using errcode = '42501'; end if;
+  if exists (select 1 from public.fee_payments where fee_id = p_fee) then raise exception 'has-payments' using errcode = 'P0001'; end if;
+  delete from public.fees where id = p_fee;
+end $$;
+
+-- Fees with how much is paid. Not callable directly: org_fees / my_fees / child_fees check who is asking.
+create or replace function public.fee_rows(p_where_org uuid, p_student uuid) returns json
+language sql stable security definer set search_path = public as $$
+  select coalesce(json_agg(json_build_object('id', f.id, 'student_id', f.student_id, 'student_name', a.display_name, 'roll_number', coalesce(m.roll_number, ''),
+      'grade', coalesce(m.grade, ''), 'class_id', f.class_id, 'class_name', c.name, 'title', f.title, 'amount', f.amount, 'due_date', f.due_date,
+      'paid', coalesce((select sum(p.amount) from public.fee_payments p where p.fee_id = f.id and p.voided_at is null), 0),
+      'payments', coalesce((select json_agg(json_build_object('id', p.id, 'amount', p.amount, 'paid_on', p.paid_on, 'method', p.method, 'note', p.note, 'receipt_no', p.receipt_no,
+                   'voided', p.voided_at is not null, 'void_reason', p.void_reason) order by p.created_at) from public.fee_payments p where p.fee_id = f.id), '[]'::json))
+    order by f.due_date, a.display_name), '[]'::json)
+  from public.fees f join public.accounts a on a.id = f.student_id
+    left join public.classes c on c.id = f.class_id
+    left join public.org_members m on m.org_id = f.org_id and m.user_id = f.student_id
+  where (p_where_org is not null and f.org_id = p_where_org) or (p_where_org is null and f.student_id = p_student) $$;
+revoke all on function public.fee_rows(uuid, uuid) from public, anon, authenticated;
+
+create or replace function public.org_fees(p_org uuid) returns json
+language plpgsql stable security definer set search_path = public as $$
+begin
+  if not public.is_org_admin(p_org) then raise exception 'not-allowed' using errcode = '42501'; end if;
+  return public.fee_rows(p_org, null);
+end $$;
+create or replace function public.my_fees() returns json
+language plpgsql stable security definer set search_path = public as $$
+begin return public.fee_rows(null, auth.uid()); end $$;
+create or replace function public.child_fees(p_child uuid) returns json
+language plpgsql stable security definer set search_path = public as $$
+begin
+  if not exists (select 1 from public.parent_links where parent_id = auth.uid() and student_id = p_child) then raise exception 'not-your-child' using errcode = '42501'; end if;
+  return public.fee_rows(null, p_child);
+end $$;
+
+-- The school sees (and can reset) the family codes of its own students, and which parents follow them.
+create or replace function public.org_family_codes(p_org uuid) returns json
+language plpgsql security definer set search_path = public as $$
+declare r record; c text;
+begin
+  if not public.is_org_admin(p_org) then raise exception 'not-allowed' using errcode = '42501'; end if;
+  for r in select m.user_id from public.org_members m where m.org_id = p_org and m.role = 'student' and m.status = 'active'
+             and not exists (select 1 from public.student_family_codes f where f.student_id = m.user_id) loop
+    loop
+      c := public.gen_code(8);
+      begin insert into public.student_family_codes (student_id, code) values (r.user_id, c); exit;
+      exception when unique_violation then null; end;
+    end loop;
+  end loop;
+  return coalesce((select json_agg(json_build_object('student_id', m.user_id, 'name', a.display_name, 'roll_number', m.roll_number, 'grade', m.grade, 'code', f.code,
+      'parents', coalesce((select json_agg(json_build_object('id', l.parent_id, 'name', pa.display_name, 'relation', l.relation) order by l.created_at)
+                 from public.parent_links l join public.accounts pa on pa.id = l.parent_id where l.student_id = m.user_id), '[]'::json)) order by a.display_name)
+    from public.org_members m join public.accounts a on a.id = m.user_id join public.student_family_codes f on f.student_id = m.user_id
+    where m.org_id = p_org and m.role = 'student' and m.status = 'active'), '[]'::json);
+end $$;
+
+create or replace function public.org_reset_family_code(p_org uuid, p_student uuid) returns text
+language plpgsql security definer set search_path = public as $$
+declare c text;
+begin
+  if not public.is_org_admin(p_org) or not exists (select 1 from public.org_members where org_id = p_org and user_id = p_student and role = 'student') then raise exception 'not-allowed' using errcode = '42501'; end if;
+  loop
+    c := public.gen_code(8);
+    begin
+      insert into public.student_family_codes (student_id, code) values (p_student, c)
+      on conflict (student_id) do update set code = excluded.code, created_at = now();
+      exit;
+    exception when unique_violation then null; end;
+  end loop;
+  return c;
+end $$;
+
+create or replace function public.org_unlink_parent(p_org uuid, p_student uuid, p_parent uuid) returns boolean
+language plpgsql security definer set search_path = public as $$
+begin
+  if not public.is_org_admin(p_org) or not exists (select 1 from public.org_members where org_id = p_org and user_id = p_student and role = 'student') then raise exception 'not-allowed' using errcode = '42501'; end if;
+  delete from public.parent_links where parent_id = p_parent and student_id = p_student;
+  return found;
+end $$;
+
 -- ---------- 6.8 Row Level Security ----------
 alter table public.accounts            enable row level security;
 alter table public.organizations       enable row level security;
@@ -1251,12 +1566,19 @@ alter table public.topic_quiz_attempts enable row level security;
 alter table public.tests               enable row level security;
 alter table public.test_questions      enable row level security;
 alter table public.test_attempts       enable row level security;
+alter table public.timetable_slots    enable row level security;
+alter table public.assignments        enable row level security;
+alter table public.assignment_done    enable row level security;
+alter table public.messages           enable row level security;
+alter table public.fees               enable row level security;
+alter table public.fee_payments       enable row level security;
 
 do $$ declare r record; begin
   for r in select schemaname, tablename, policyname from pg_policies
            where schemaname = 'public' and tablename in ('accounts','organizations','org_members','org_invites','org_announcements','classes',
              'class_teachers','class_members','class_subjects','class_topics','subject_students','topic_progress','attendance_sessions','attendance_records',
-             'topic_questions','topic_quiz_attempts','tests','test_questions','test_attempts')
+             'topic_questions','topic_quiz_attempts','tests','test_questions','test_attempts',
+             'timetable_slots','assignments','assignment_done','messages','fees','fee_payments')
   loop execute format('drop policy %I on %I.%I', r.policyname, r.schemaname, r.tablename); end loop;
 end $$;
 
@@ -1362,18 +1684,38 @@ create policy "testq: edit"   on public.test_questions for update to authenticat
 create policy "testq: remove" on public.test_questions for delete to authenticated using (public.test_editable(test_id));
 create policy "testa: read"   on public.test_attempts for select to authenticated using (student_id = (select auth.uid()) or public.teaches_test(test_id));
 
+-- Timetable: the class teacher and the school edit it; students and the class's teachers read it.
+create policy "tt: read"   on public.timetable_slots for select to authenticated using (public.is_class_member(class_id) or public.is_class_staff(class_id) or public.is_class_admin(class_id));
+create policy "tt: add"    on public.timetable_slots for insert to authenticated with check (public.is_class_teacher(class_id) or public.is_class_admin(class_id));
+create policy "tt: edit"   on public.timetable_slots for update to authenticated using (public.is_class_teacher(class_id) or public.is_class_admin(class_id)) with check (public.is_class_teacher(class_id) or public.is_class_admin(class_id));
+create policy "tt: remove" on public.timetable_slots for delete to authenticated using (public.is_class_teacher(class_id) or public.is_class_admin(class_id));
+-- Assignments: the subject's teacher writes; enrolled students read and tick off.
+create policy "as: read"   on public.assignments for select to authenticated using (public.teaches_subject(subject_id) or public.can_see_subject(subject_id));
+create policy "as: add"    on public.assignments for insert to authenticated with check (public.teaches_subject(subject_id));
+create policy "as: edit"   on public.assignments for update to authenticated using (public.teaches_subject(subject_id)) with check (public.teaches_subject(subject_id));
+create policy "as: remove" on public.assignments for delete to authenticated using (public.teaches_subject(subject_id));
+create policy "ad: read"   on public.assignment_done for select to authenticated using (student_id = (select auth.uid()) or public.teaches_assignment(assignment_id));
+create policy "ad: add"    on public.assignment_done for insert to authenticated with check (student_id = (select auth.uid()) and public.can_see_assignment(assignment_id));
+create policy "ad: remove" on public.assignment_done for delete to authenticated using (student_id = (select auth.uid()));
+-- Messages: only the two people in a thread (and the school's admin, for safety) can read; writing goes through send_message().
+create policy "msg: read"  on public.messages for select to authenticated using ((select auth.uid()) in (party_id, teacher_id) or public.is_class_admin(class_id));
+-- Fees: the school's admin reads all; a student reads their own (parents use child_fees()).
+create policy "fees: read" on public.fees for select to authenticated using (public.is_org_admin(org_id) or student_id = (select auth.uid()));
+create policy "pay: read"  on public.fee_payments for select to authenticated using (public.is_org_admin(org_id) or exists (select 1 from public.fees f where f.id = fee_id and f.student_id = (select auth.uid())));
+
 -- ---------- 6.9 Grants ----------
 revoke all on public.accounts, public.organizations, public.org_members, public.org_invites, public.org_announcements, public.classes,
   public.class_teachers, public.class_members, public.class_subjects, public.class_topics, public.subject_students,
   public.topic_progress, public.attendance_sessions, public.attendance_records,
-  public.topic_questions, public.topic_quiz_attempts, public.tests, public.test_questions, public.test_attempts from anon, authenticated;
+  public.topic_questions, public.topic_quiz_attempts, public.tests, public.test_questions, public.test_attempts,
+  public.timetable_slots, public.assignments, public.assignment_done, public.messages, public.fees, public.fee_payments from anon, authenticated;
 
 grant select on public.accounts to authenticated;
 grant update (display_name, institution) on public.accounts to authenticated;
 grant select (id, owner_id, name, kind, city, teacher_code_on, student_code_on, approve_teachers, approve_students, allow_ai,
-              teachers_create_classes, outside_students, created_at, updated_at) on public.organizations to authenticated;
+              teachers_create_classes, outside_students, messaging_on, created_at, updated_at) on public.organizations to authenticated;
 grant update (name, kind, city, teacher_code_on, student_code_on, approve_teachers, approve_students, allow_ai,
-              teachers_create_classes, outside_students) on public.organizations to authenticated;
+              teachers_create_classes, outside_students, messaging_on) on public.organizations to authenticated;
 grant delete on public.organizations to authenticated;
 grant select, delete on public.org_members to authenticated;
 grant update (status, roll_number, grade) on public.org_members to authenticated;
@@ -1387,7 +1729,10 @@ grant update (roll_number) on public.class_members to authenticated;
 grant select, insert, update, delete on public.class_subjects, public.class_topics, public.attendance_sessions, public.attendance_records to authenticated;
 grant select, insert, delete on public.subject_students, public.topic_progress to authenticated;
 grant select, insert, update, delete on public.topic_questions, public.test_questions to authenticated;
-grant select on public.topic_quiz_attempts, public.test_attempts to authenticated;
+grant select on public.topic_quiz_attempts, public.test_attempts, public.messages, public.fees, public.fee_payments to authenticated;
+grant select, insert, update, delete on public.timetable_slots to authenticated;
+grant select, insert, delete on public.assignments, public.assignment_done to authenticated;
+grant update (title, details, link, due_at) on public.assignments to authenticated;
 grant select, insert, delete on public.tests to authenticated;
 grant update (title, instructions, opens_at, closes_at, duration_min) on public.tests to authenticated;
 
@@ -1398,7 +1743,7 @@ do $$ declare f text; begin
     'add_person_by_email(uuid,text,text,text)','my_family_code()','regenerate_family_code()','unlink_parent(uuid)','link_child(text,text)','unlink_child(uuid)','my_children()','child_overview(uuid)','add_coteacher(uuid,uuid)','class_staff(uuid)','my_role()','is_org_admin(uuid)',
     'org_active(uuid,uuid)','org_role_of(uuid,uuid)','class_ok_for(uuid,uuid)','is_class_teacher(uuid)','is_class_staff(uuid)',
     'is_class_member(uuid)','is_class_admin(uuid)','can_see_account(uuid)','teaches_subject(uuid)','teaches_topic(uuid)',
-    'can_see_subject(uuid)','can_see_topic(uuid)','can_mark(uuid,uuid)','can_mark_session(uuid)','can_manage_roster(uuid)','teaches_test(uuid)','test_editable(uuid)','topic_quiz(uuid)','submit_topic_quiz(uuid,jsonb)','record_ai_quiz(uuid,integer,integer)','start_test(uuid)','submit_test(uuid,jsonb)']
+    'can_see_subject(uuid)','can_see_topic(uuid)','can_mark(uuid,uuid)','can_mark_session(uuid)','can_manage_roster(uuid)','teaches_test(uuid)','teaches_assignment(uuid)','can_see_assignment(uuid)','msg_ok(uuid)','send_message(uuid,uuid,uuid,uuid,text)','mark_thread_read(uuid,uuid,uuid,uuid)','message_threads(uuid)','message_contacts()','create_fees(uuid,uuid,text,integer,date)','record_payment(uuid,integer,text,text,date)','void_payment(uuid,text)','delete_fee(uuid)','org_fees(uuid)','my_fees()','child_fees(uuid)','org_family_codes(uuid)','org_reset_family_code(uuid,uuid)','org_unlink_parent(uuid,uuid,uuid)','test_editable(uuid)','topic_quiz(uuid)','submit_topic_quiz(uuid,jsonb)','record_ai_quiz(uuid,integer,integer)','start_test(uuid)','submit_test(uuid,jsonb)']
   loop
     execute format('revoke execute on function public.%s from public, anon', f);
     execute format('grant execute on function public.%s to authenticated', f);

@@ -181,6 +181,11 @@ const store=(()=>{
       return enterCloud(data.session);},
     async hostedReset(email){ if(!client)throw new Error('Accounts are unavailable right now.');
       const{error}=await client.auth.resetPasswordForEmail(email.toLowerCase().trim(),{redirectTo:location.origin+location.pathname+'?ll=reset'});if(error)throw error;},
+    async hostedChangePassword(current,next){ if(!client)throw new Error('Accounts are unavailable right now.');
+      const{data:u}=await client.auth.getUser();const email=u&&u.user&&u.user.email;if(!email)throw new Error('Sign in again to change your password.');
+      const chk=await client.auth.signInWithPassword({email,password:current});
+      if(chk.error){const er=new Error(/invalid|credentials/i.test(chk.error.message)?'That is not your current password.':chk.error.message);er.field='current';throw er;}
+      const{error}=await client.auth.updateUser({password:next});if(error)throw new Error(/same|different/i.test(error.message)?'Choose a password you have not used for this account.':error.message);},
     async hostedUpdatePassword(password){ if(!client)throw new Error('Accounts are unavailable right now.');
       const{error}=await client.auth.updateUser({password});if(error)throw error;recovery=false;},
     async accessToken(){ if(!client)return null;const{data}=await client.auth.getSession();return data.session?data.session.access_token:null;},

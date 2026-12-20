@@ -10,22 +10,22 @@ import { Btn, Chip, Drawer, IBtn, Kbd, useApp, useRows } from '../ui/primitives.
 
 /* ================= APP SHELL ================= */
 const NAV=[
-  {group:'Overview',items:[{path:'dashboard',label:'Dashboard',icon:'dashboard'},{path:'classes',label:'My Classes',icon:'library'}]},
+  {group:'Overview',items:[{path:'dashboard',label:'Dashboard',icon:'dashboard'},{path:'classes',label:'My Classes',icon:'library'},{path:'messages',label:'Messages',icon:'chat'}]},
   {group:'Organize',items:[{path:'subjects',label:'My Subjects',icon:'book'},{path:'deadlines',label:'Deadline Manager',icon:'calendar'},{path:'documents',label:'My Documents',icon:'file'}]},
   {group:'Learn',items:[{path:'assistant',label:'AI Study Assistant',icon:'chat'},{path:'learn',label:'Learn & Quiz',icon:'cap'},{path:'detective',label:'Mistake Detective',icon:'bug'},{path:'mindmaps',label:'Mind Maps',icon:'network'},{path:'voice',label:'Voice Learning',icon:'headphones'}]},
   {group:'Insights',items:[{path:'progress',label:'My Progress',icon:'trendUp'},{path:'analytics',label:'Analytics',icon:'bars'}]},
   {group:'Account',items:[{path:'profile',label:'Profile',icon:'user'},{path:'settings',label:'Settings',icon:'settings'}]},
 ];
 const TEACHER_NAV=[
-  {group:'Teaching',items:[{path:'dashboard',label:'Dashboard',icon:'dashboard'},{path:'classes',label:'My Classes',icon:'library'}]},
+  {group:'Teaching',items:[{path:'dashboard',label:'Dashboard',icon:'dashboard'},{path:'classes',label:'My Classes',icon:'library'},{path:'messages',label:'Messages',icon:'chat'}]},
   {group:'Account',items:[{path:'profile',label:'Profile',icon:'user'},{path:'settings',label:'Settings',icon:'settings'}]},
 ];
 const SCHOOL_NAV=[
-  {group:'School',items:[{path:'dashboard',label:'Dashboard',icon:'dashboard'},{path:'people',label:'People',icon:'user'},{path:'classes',label:'Classes',icon:'library'},{path:'news',label:'Announcements',icon:'bell'}]},
+  {group:'School',items:[{path:'dashboard',label:'Dashboard',icon:'dashboard'},{path:'people',label:'People',icon:'user'},{path:'classes',label:'Classes',icon:'library'},{path:'news',label:'Announcements',icon:'bell'},{path:'fees',label:'Fees',icon:'percent'},{path:'family',label:'Family codes',icon:'key'},{path:'messages',label:'Messages',icon:'chat'}]},
   {group:'Account',items:[{path:'school',label:'School settings',icon:'shield'},{path:'settings',label:'Settings',icon:'settings'}]},
 ];
 const PARENT_NAV=[
-  {group:'My family',items:[{path:'dashboard',label:'My children',icon:'user'}]},
+  {group:'My family',items:[{path:'dashboard',label:'My children',icon:'user'},{path:'messages',label:'Messages',icon:'chat'}]},
   {group:'Account',items:[{path:'profile',label:'Profile',icon:'user'},{path:'settings',label:'Settings',icon:'settings'}]},
 ];
 const navFor=(role)=>role==='teacher'?TEACHER_NAV:role==='school'?SCHOOL_NAV:role==='parent'?PARENT_NAV:NAV;

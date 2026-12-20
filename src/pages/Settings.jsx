@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { MySchoolSection } from '../school/ui.jsx';
 import { FamilyCodeSection } from '../parent/ui.jsx';
+import { ChangePasswordForm } from '../ui/ChangePassword.jsx';
 import { runDiagnostics } from '../app/diagnostics.js';
 import { LEVELS } from '../data/library.js';
 import { Sound } from '../lib/sound.js';
@@ -70,6 +71,7 @@ function SettingsPage(){
           <Btn variant="g" icon="userPlus" onClick={async()=>{await signOut();nav('/register');}}>Create a free account</Btn></div>
         :<p className="text-sm text-mut">Accounts, cloud-saved chats and AI keys are available on the deployed site. This copy is running without a server, so everything stays in this browser.</p>}
     </Section>
+    {store.engine==='cloud'&&<Section icon="key" title="Change password" sub="Choose a new password for your account."><ChangePasswordForm/></Section>}
     <Section icon="cloud" title="Sync" sub={store.engine==='cloud'?'Your account lives in the cloud: every chat, quiz and deadline is saved and follows you to any device.':'This workspace lives only in this browser (IndexedDB) and syncs across tabs.'}>
       <div className="rounded-xl border border-line bg-surface2 p-4 space-y-1.5 text-xs">
         {store.engine==='cloud'&&session?.email&&<div className="flex justify-between gap-3"><span className="text-mut">Account</span><span className="font-semibold truncate">{session.email}</span></div>}

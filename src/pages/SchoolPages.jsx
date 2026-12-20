@@ -1,3 +1,4 @@
+import { TimetableTab } from '../classroom/schedule.jsx';
 import React, { useEffect, useMemo, useState } from 'react';
 import { Classroom } from '../classroom/api.js';
 import { CodeBadge, ListSkel, LoadError, colorOf, pctColor, useAsync } from '../classroom/ui.jsx';
@@ -129,6 +130,11 @@ function InviteList({org,invites,reload}){
       <h3 className="font-display font-semibold">Add to the pre-approved list</h3>
       <p className="text-xs text-mut">When someone on this list joins with your {role} code using this email, they get in without waiting for approval, with their roll number and grade filled in.</p>
       <Seg size="sm" options={[{value:'student',label:'Students'},{value:'teacher',label:'Teachers'}]} value={role} onChange={setRole}/>
+      <div className="flex flex-wrap items-center gap-2"><label className="btn btn-s focus-ring text-xs px-2.5 py-1.5 cursor-pointer inline-flex items-center gap-1.5"><Icon name="upload" size={14}/>Choose CSV file
+        <input type="file" accept=".csv,.txt,text/csv,text/plain" className="sr-only" data-testid="invite-file" aria-label="Choose CSV file" onChange={async e=>{const f=e.target.files&&e.target.files[0];e.target.value='';if(!f)return;
+          if(f.size>500000){toast('That file is too large. Keep it under 500 KB (about 5,000 people).','error');return;}
+          try{const t=(await f.text()).replace(/^\uFEFF/,'').replace(/\r/g,'');setText(t);toast('File loaded. Check the list, then press Add list.','info');}catch(_){toast('Could not read that file.','error');}}}/></label>
+        <span className="text-[11px] text-mut">Columns: name, email, roll number, grade. A header row is fine.</span></div>
       <Field label="One person per line: name, email, roll number, grade"><textarea className="inp min-h-[150px] font-mono text-[13px]" value={text} onChange={e=>setText(e.target.value)} placeholder={'Ayesha Ali, ayesha@gmail.com, 21, Grade 9\nBilal Khan, bilal@yahoo.com, 22, Grade 9'} aria-label="People list"/></Field>
       {bad.length>0&&<p className="text-[11px]" style={{color:'var(--amber-t)'}}>Skipped line{bad.length>1?'s':''} {bad.join(', ')}: no email found.</p>}
       <p className="text-[11px] text-mut">You can paste straight from Excel or Google Sheets.</p>
@@ -179,8 +185,9 @@ function SchoolClass(){
     <button className="text-xs text-mut hover:text-ink mb-2 flex items-center gap-1" onClick={()=>nav('/app/classes')}><Icon name="arrowR" size={11} style={{transform:'rotate(180deg)'}}/>All classes</button>
     <PageHead title={klass.name+(klass.section?' · '+klass.section:'')} sub={klass.teacher_name?'Class teacher: '+klass.teacher_name:'No class teacher yet'}
       actions={<><CodeBadge code={klass.join_code}/><Btn size="sm" variant="ghost" icon="refresh" loading={busy} onClick={regen}>New code</Btn><IBtn icon="trash" label="Delete class" onClick={()=>setDel(true)}/></>}/>
-    <div className="mb-5 overflow-x-auto"><Seg options={[{value:'overview',label:'Overview',icon:'dashboard'},{value:'students',label:'Students',icon:'cap'},{value:'teachers',label:'Teachers',icon:'library'},{value:'subjects',label:'Subjects',icon:'book'}]} value={tab} onChange={setTab}/></div>
+    <div className="mb-5 overflow-x-auto"><Seg options={[{value:'overview',label:'Overview',icon:'dashboard'},{value:'students',label:'Students',icon:'cap'},{value:'teachers',label:'Teachers',icon:'library'},{value:'subjects',label:'Subjects',icon:'book'},{value:'timetable',label:'Timetable',icon:'calendar'}]} value={tab} onChange={setTab}/></div>
     {tab==='overview'&&<AdminClassOverview klass={klass} org={org} reload={reload}/>}
+    {tab==='timetable'&&<TimetableTab cls={klass} canEdit/>}
     {tab==='students'&&<AdminRoster klass={klass}/>}
     {tab==='teachers'&&<StaffPanel klass={klass} canManage onChange={()=>reload(true)}/>}
     {tab==='subjects'&&<AdminSubjects klass={klass}/>}
@@ -288,7 +295,8 @@ function SchoolSettingsInner({org}){
       <T k="outside_students" label="Allow students from outside the school in classes" sub="Off: only your school’s students can join your classes with a class code."/></SettingsSection>
     <SettingsSection icon="cap" title="Teaching">
       <T k="teachers_create_classes" label="Teachers can create classes" sub="Off: only the school creates classes and picks class teachers."/>
-      <T k="allow_ai" label="Students can use the AI helper" sub="Off: your students cannot send questions to AI services (their own keys stay unused)."/></SettingsSection>
+      <T k="allow_ai" label="Students can use the AI helper" sub="Off: your students cannot send questions to AI services (their own keys stay unused)."/>
+      <T k="messaging_on" label="Private messages" sub="Students and parents can message the teachers of their classes. Off: messaging stops for the whole school. You can read conversations in Messages."/></SettingsSection>
     <SettingsSection icon="trash" title="Delete school" sub="Deletes the school, all its classes, subjects, topics and attendance. People keep their own accounts.">
       <Btn variant="danger" icon="trash" onClick={()=>{setDel(true);setTyped('');}}>Delete this school</Btn></SettingsSection>
     <Modal open={del} onClose={()=>setDel(false)} title="Delete the whole school?" footer={<><Btn variant="ghost" onClick={()=>setDel(false)}>Cancel</Btn><Btn variant="danger" icon="trash" disabled={typed.trim()!==org.name} onClick={remove}>Delete for good</Btn></>}>

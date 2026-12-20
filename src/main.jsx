@@ -1,5 +1,7 @@
 import { createRoot } from 'react-dom/client';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { MessagesPage, SchoolMessagesPage } from './classroom/messages.jsx';
+import { SchoolFamilyPage, SchoolFeesPage } from './classroom/fees.jsx';
 import { Logo, Shell } from './app/Shell.jsx';
 import { Sound } from './lib/sound.js';
 import { TTS } from './lib/tts.js';
@@ -88,10 +90,10 @@ function App(){
   else if(p==='/reset')page=<ResetPage/>;
   else if(p.startsWith('/app')&&session){
     const sub=p.replace('/app/','');
-    const PAGES={dashboard:DashboardPage,subjects:SubjectsPage,deadlines:DeadlinesPage,assistant:AssistantPage,documents:DocumentsPage,learn:LearnPage,detective:DetectivePage,mindmaps:MindMapsPage,voice:VoicePage,progress:ProgressPage,analytics:AnalyticsPage,profile:ProfilePage,settings:SettingsPage,classes:StudentClasses,class:StudentClass};
-    const TEACHER_PAGES={dashboard:TeacherDashboard,classes:TeacherClasses,class:TeacherClass,profile:TeacherProfile,settings:TeacherSettings};
-    const SCHOOL_PAGES={dashboard:SchoolDashboard,people:SchoolPeople,classes:SchoolClasses,class:SchoolClass,news:SchoolNews,school:SchoolSettingsPage,settings:TeacherSettings};
-    const PARENT_PAGES={dashboard:ParentDashboard,child:ParentChild,profile:ParentProfile,settings:ParentSettings};
+    const PAGES={dashboard:DashboardPage,subjects:SubjectsPage,deadlines:DeadlinesPage,assistant:AssistantPage,documents:DocumentsPage,learn:LearnPage,detective:DetectivePage,mindmaps:MindMapsPage,voice:VoicePage,progress:ProgressPage,analytics:AnalyticsPage,profile:ProfilePage,settings:SettingsPage,classes:StudentClasses,class:StudentClass,messages:MessagesPage};
+    const TEACHER_PAGES={dashboard:TeacherDashboard,classes:TeacherClasses,class:TeacherClass,messages:MessagesPage,profile:TeacherProfile,settings:TeacherSettings};
+    const SCHOOL_PAGES={dashboard:SchoolDashboard,people:SchoolPeople,classes:SchoolClasses,class:SchoolClass,news:SchoolNews,school:SchoolSettingsPage,fees:SchoolFeesPage,family:SchoolFamilyPage,messages:SchoolMessagesPage,settings:TeacherSettings};
+    const PARENT_PAGES={dashboard:ParentDashboard,child:ParentChild,messages:MessagesPage,profile:ParentProfile,settings:ParentSettings};
     const Comp=(role==='teacher'?TEACHER_PAGES:role==='school'?SCHOOL_PAGES:role==='parent'?PARENT_PAGES:PAGES)[sub.split('?')[0]];
     page=<Shell>{Comp?<Comp/>:<div className="card"><Empty icon="search" title="Page not found" body={'No page at "'+sub+'".'} cta="Back to dashboard" onCta={()=>nav('/app/dashboard')}/></div>}</Shell>;
   }

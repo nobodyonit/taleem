@@ -1,3 +1,5 @@
+import { ChildFeesCard } from '../classroom/fees.jsx';
+import { ChangePasswordForm } from '../ui/ChangePassword.jsx';
 import React, { useEffect, useState } from 'react';
 import { ListSkel, LoadError, STATUS, getTarget, pctColor, useAsync } from '../classroom/ui.jsx';
 import { PALETTE, cls, fmtDateFull, fmtRel } from '../lib/utils.js';
@@ -124,6 +126,7 @@ function ParentChild(){
   const ov=q.data;const s=summarize(ov);
   return <div>
     <PageHead title={ov.name} sub={ov.school?ov.school:'Not in a school'} actions={<><Btn variant="s" icon="refresh" onClick={()=>q.reload(true)}>Refresh</Btn><Btn variant="ghost" icon="x" onClick={stop}>Stop following</Btn></>}/>
+    <ChildFeesCard childId={id}/>
     <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-5">
       {[['Attendance',s.att==null?'—':s.att+'%',pctColor(s.att,target)],['Days present',String(s.days.present),'var(--mint-t)'],['Days absent',String(s.days.absent),s.days.absent?'var(--coral-t)':'var(--text)'],['Topics done',s.done+' / '+s.total,'var(--text)']].map(([l,v,c])=>
         <div key={l} className="card p-4"><div className="text-[11px] text-mut">{l}</div><div className="font-display font-bold text-xl" style={{color:c}}>{v}</div></div>)}</div>
@@ -154,6 +157,7 @@ function ParentSettings(){
     <SettingsSection icon="sun" title="Appearance">
       <Seg options={[{value:'dark',label:'Dark',icon:'moon'},{value:'light',label:'Light',icon:'sun'},{value:'system',label:'System',icon:'monitor'}]} value={settings.theme} onChange={v=>updateSettings({theme:v})}/>
       <div className="flex items-center justify-between mt-4"><div className="text-sm font-semibold">Sound</div><Toggle checked={settings.sound} onChange={v=>updateSettings({sound:v})} label="Sound"/></div></SettingsSection>
+    <SettingsSection icon="key" title="Change password" sub="Choose a new password for your account."><ChangePasswordForm/></SettingsSection>
     <SettingsSection icon="shield" title="Account" sub={session&&session.email}><Btn variant="ghost" icon="logout" onClick={signOut}>Sign out</Btn></SettingsSection></div>;
 }
 export { ParentChild, ParentDashboard, ParentProfile, ParentSettings };

@@ -43,6 +43,11 @@ const nice={
   'closed':'This test is closed.',
   'time-over':'Your time for this test is over.',
   'not-started':'You have not started this test.',
+  'messaging-off':'The school has switched messaging off.',
+  'too-many-messages':'You are sending too many messages. Please wait a little.',
+  'invalid':'Please check what you entered.',
+  'overpaid':'That is more than what is still due on this fee.',
+  'has-payments':'This fee already has payments. Void them first, or leave the fee in place.',
 };
 function fail(error){
   const m=String((error&&error.message)||'');
@@ -169,6 +174,53 @@ const Classroom={
   async testAttempts(classId){return ok(await sb().from('test_attempts').select('test_id,student_id,started_at,submitted_at,correct,total').eq('class_id',classId))||[];},
   async startTest(testId){return ok(await sb().rpc('start_test',{p_test:testId}));},
   async submitTest(testId,answers){return ok(await sb().rpc('submit_test',{p_test:testId,p_answers:answers}));},
+
+
+  /* ---- timetable ---- */
+  async timetable(classId){return ok(await sb().from('timetable_slots').select('*').eq('class_id',classId).order('day').order('start_min'))||[];},
+  async allSlots(){return ok(await sb().from('timetable_slots').select('*').order('day').order('start_min'))||[];},
+  async saveSlot(classId,f){
+    const row={subject_id:f.subject_id||null,title:(f.title||'').trim(),day:f.day,start_min:f.start_min,end_min:f.end_min,room:(f.room||'').trim()};
+    if(f.id)return ok(await sb().from('timetable_slots').update(row).eq('id',f.id).select('*').single());
+    return ok(await sb().from('timetable_slots').insert({...row,class_id:classId}).select('*').single());},
+  async deleteSlot(id){ok(await sb().from('timetable_slots').delete().eq('id',id));},
+
+  /* ---- assignments (a task, or a topic quiz, with a due date) ---- */
+  async assignments(classId){return ok(await sb().from('assignments').select('*').eq('class_id',classId).order('due_at'))||[];},
+  async allAssignments(){return ok(await sb().from('assignments').select('*').order('due_at'))||[];},
+  async saveAssignment(classId,f){
+    const row={title:f.title.trim(),details:(f.details||'').trim(),link:(f.link||'').trim(),due_at:new Date(f.due_at).toISOString()};
+    if(f.id)return ok(await sb().from('assignments').update(row).eq('id',f.id).select('*').single());
+    return ok(await sb().from('assignments').insert({...row,class_id:classId,subject_id:f.subject_id,kind:f.kind||'task',topic_id:f.kind==='quiz'?f.topic_id:null}).select('*').single());},
+  async deleteAssignment(id){ok(await sb().from('assignments').delete().eq('id',id));},
+  async doneRows(classId){let q=sb().from('assignment_done').select('assignment_id,class_id,student_id,note,done_at');if(classId)q=q.eq('class_id',classId);return ok(await q)||[];},
+  async tickAssignment(assignmentId,note){ok(await sb().from('assignment_done').insert({assignment_id:assignmentId,note:(note||'').trim()}));},
+  async untickAssignment(assignmentId){ok(await sb().from('assignment_done').delete().eq('assignment_id',assignmentId).eq('student_id',store.uid));},
+  async myQuizBest(){const rows=ok(await sb().from('topic_quiz_attempts').select('topic_id,score').eq('student_id',store.uid))||[];const m={};rows.forEach(r=>{m[r.topic_id]=Math.max(m[r.topic_id]||0,r.score);});return m;},
+  async myLearned(){const rows=ok(await sb().from('topic_progress').select('topic_id').eq('student_id',store.uid))||[];return new Set(rows.map(r=>r.topic_id));},
+
+  /* ---- private messages ---- */
+  async threads(orgId){return ok(await sb().rpc('message_threads',{p_org:orgId||null}))||[];},
+  async contacts(){return ok(await sb().rpc('message_contacts'))||[];},
+  async thread(t){return ok(await sb().from('messages').select('id,sender_id,body,created_at,read_at').eq('class_id',t.class_id).eq('student_id',t.student_id).eq('party_id',t.party_id).eq('teacher_id',t.teacher_id).order('created_at',{ascending:true}).limit(300))||[];},
+  async send(t,body){return ok(await sb().rpc('send_message',{p_class:t.class_id,p_student:t.student_id,p_party:t.party_id,p_teacher:t.teacher_id,p_body:body}));},
+  async markRead(t){ok(await sb().rpc('mark_thread_read',{p_class:t.class_id,p_student:t.student_id,p_party:t.party_id,p_teacher:t.teacher_id}));},
+  async unreadCount(){const th=ok(await sb().rpc('message_threads',{p_org:null}))||[];return th.reduce((a,x)=>a+(x.unread||0),0);},
+  async setMessaging(orgId,on){ok(await sb().from('organizations').update({messaging_on:!!on}).eq('id',orgId));},
+
+  /* ---- fees (records only; no money moves through the app) ---- */
+  async orgFees(orgId){return ok(await sb().rpc('org_fees',{p_org:orgId}))||[];},
+  async myFees(){return ok(await sb().rpc('my_fees'))||[];},
+  async childFees(childId){return ok(await sb().rpc('child_fees',{p_child:childId}))||[];},
+  async createFees(orgId,classId,title,amount,due){return ok(await sb().rpc('create_fees',{p_org:orgId,p_class:classId||null,p_title:title,p_amount:amount,p_due:due}));},
+  async recordPayment(feeId,amount,method,note,paidOn){return ok(await sb().rpc('record_payment',{p_fee:feeId,p_amount:amount,p_method:method,p_note:note||'',p_paid_on:paidOn||null}));},
+  async voidPayment(id,reason){ok(await sb().rpc('void_payment',{p_payment:id,p_reason:reason||''}));},
+  async deleteFee(id){ok(await sb().rpc('delete_fee',{p_fee:id}));},
+
+  /* ---- the school's view of family codes ---- */
+  async familyCodes(orgId){return ok(await sb().rpc('org_family_codes',{p_org:orgId}))||[];},
+  async resetFamilyCode(orgId,studentId){return ok(await sb().rpc('org_reset_family_code',{p_org:orgId,p_student:studentId}));},
+  async unlinkParent(orgId,studentId,parentId){return ok(await sb().rpc('org_unlink_parent',{p_org:orgId,p_student:studentId,p_parent:parentId}));},
 
   /* ---- attendance ---- */
   async sessions(classId){return ok(await sb().from('attendance_sessions').select('id,class_id,subject_id,session_date,note').eq('class_id',classId).order('session_date',{ascending:false}))||[];},

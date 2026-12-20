@@ -1,3 +1,4 @@
+import { StudentAssignments, TimetableTab } from '../classroom/schedule.jsx';
 import React, { useEffect, useMemo, useState } from 'react';
 import { Classroom, attendanceStats } from '../classroom/api.js';
 import { ListSkel, LoadError, RichText, STATUS, colorOf, pctColor, safeUrl, useAsync } from '../classroom/ui.jsx';
@@ -115,7 +116,7 @@ function StudentClass(){
     <PageHead title={klass.name} sub={[klass.teacher_name&&'Class teacher: '+klass.teacher_name,klass.section&&'Section '+klass.section].filter(Boolean).join(' · ')||'Class'}
       actions={<><Chip color="cyan"><Icon name="cap" size={11}/>{done}/{total} learned</Chip><Btn size="sm" variant="ghost" icon="logout" onClick={()=>setLeave(true)}>Leave class</Btn></>}/>
     {klass.description&&<p className="text-sm text-mut -mt-2 mb-4">{klass.description}</p>}
-    {!openTopic&&<div className="mb-5"><Seg options={[{value:'learn',label:'Learn',icon:'cap'},{value:'tests',label:'Tests',icon:'timer'},{value:'attendance',label:'My attendance',icon:'checkCircle'}]} value={tab} onChange={setTab}/></div>}
+    {!openTopic&&<div className="mb-5"><Seg options={[{value:'learn',label:'Learn',icon:'cap'},{value:'assign',label:'Assignments',icon:'list'},{value:'timetable',label:'Timetable',icon:'calendar'},{value:'tests',label:'Tests',icon:'timer'},{value:'attendance',label:'My attendance',icon:'checkCircle'}]} value={tab} onChange={setTab}/></div>}
     {tab==='learn'&&(content.loading&&!cd?<ListSkel/>:content.error?<LoadError error={content.error} onRetry={content.reload}/>:openTopic
       ?<TopicReader topic={openTopic} subject={cd.subjects.find(s=>s.id===openTopic.subject_id)} topics={cd.topics.filter(t=>t.subject_id===openTopic.subject_id)} done={doneIds.has(openTopic.id)} best={(()=>{const a=cd.quizzes.filter(x=>x.topic_id===openTopic.id);return a.length?Math.max(...a.map(x=>x.score)):null;})()} onPassed={()=>{toast('Quiz passed — topic marked as learned!','success');content.reload(true);}} onBack={()=>setOpen(null)} onToggleDone={()=>toggleDone(openTopic)} onPick={t=>setOpen(t.id)}/>
       :cd.subjects.length===0?<div className="card"><Empty icon="book" title="Nothing here yet" body="Your teacher hasn’t added subjects to this class yet. They will appear here by themselves."/></div>
@@ -128,6 +129,8 @@ function StudentClass(){
             <Icon name={doneIds.has(t.id)?'checkCircle':'bookOpen'} size={15} className={doneIds.has(t.id)?'text-mint':'text-mut'}/><span className="flex-1 min-w-0 truncate font-medium">{t.title}</span>
             {isNew(t)&&!doneIds.has(t.id)&&<Chip color="magenta" className="!text-[10px]">New</Chip>}<Icon name="arrowR" size={12} className="text-mut"/></button>)}</div>}
         </div>;})}</div>)}
+    {tab==='assign'&&!openTopic&&<StudentAssignments classId={klass.id}/>}
+    {tab==='timetable'&&!openTopic&&<TimetableTab cls={klass} canEdit={false}/>}
     {tab==='tests'&&!openTopic&&<StudentTests classId={klass.id}/>}
     {tab==='attendance'&&!openTopic&&(att.loading&&!att.data?<ListSkel/>:att.error?<LoadError error={att.error} onRetry={att.reload}/>:<MyAttendance data={att.data}/>)}
     <Modal open={leave} onClose={()=>setLeave(false)} title="Leave this class?" footer={<><Btn variant="ghost" onClick={()=>setLeave(false)}>Cancel</Btn><Btn variant="danger" icon="logout" loading={busy} onClick={doLeave}>Leave class</Btn></>}>
