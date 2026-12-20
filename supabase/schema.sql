@@ -1436,6 +1436,24 @@ begin
   return n;
 end $$;
 
+-- One fee per chosen student, each with their own amount (the school picks the students and the amounts).
+create or replace function public.create_fee_list(p_org uuid, p_title text, p_due date, p_items jsonb) returns integer
+language plpgsql security definer set search_path = public as $$
+declare it jsonb; n integer := 0; sid uuid; cid uuid; amt integer;
+begin
+  if not public.is_org_admin(p_org) then raise exception 'not-allowed' using errcode = '42501'; end if;
+  if char_length(btrim(coalesce(p_title, ''))) = 0 or p_due is null or jsonb_typeof(p_items) <> 'array' or jsonb_array_length(p_items) = 0 or jsonb_array_length(p_items) > 3000 then raise exception 'invalid' using errcode = 'P0001'; end if;
+  for it in select * from jsonb_array_elements(p_items) loop
+    sid := nullif(it->>'student_id', '')::uuid; cid := nullif(it->>'class_id', '')::uuid; amt := (it->>'amount')::integer;
+    if sid is null or amt is null or amt < 1 or amt > 10000000 then raise exception 'invalid' using errcode = 'P0001'; end if;
+    if not exists (select 1 from public.org_members where org_id = p_org and user_id = sid and role = 'student' and status = 'active') then raise exception 'not-allowed' using errcode = '42501'; end if;
+    if cid is not null and not exists (select 1 from public.classes where id = cid and org_id = p_org) then raise exception 'not-allowed' using errcode = '42501'; end if;
+    insert into public.fees (org_id, student_id, class_id, title, amount, due_date) values (p_org, sid, cid, btrim(p_title), amt, p_due);
+    n := n + 1;
+  end loop;
+  return n;
+end $$;
+
 create or replace function public.record_payment(p_fee uuid, p_amount integer, p_method text, p_note text, p_paid_on date) returns json
 language plpgsql security definer set search_path = public as $$
 declare f public.fees; paid integer; v_no text; v_id uuid;
@@ -1743,7 +1761,7 @@ do $$ declare f text; begin
     'add_person_by_email(uuid,text,text,text)','my_family_code()','regenerate_family_code()','unlink_parent(uuid)','link_child(text,text)','unlink_child(uuid)','my_children()','child_overview(uuid)','add_coteacher(uuid,uuid)','class_staff(uuid)','my_role()','is_org_admin(uuid)',
     'org_active(uuid,uuid)','org_role_of(uuid,uuid)','class_ok_for(uuid,uuid)','is_class_teacher(uuid)','is_class_staff(uuid)',
     'is_class_member(uuid)','is_class_admin(uuid)','can_see_account(uuid)','teaches_subject(uuid)','teaches_topic(uuid)',
-    'can_see_subject(uuid)','can_see_topic(uuid)','can_mark(uuid,uuid)','can_mark_session(uuid)','can_manage_roster(uuid)','teaches_test(uuid)','teaches_assignment(uuid)','can_see_assignment(uuid)','msg_ok(uuid)','send_message(uuid,uuid,uuid,uuid,text)','mark_thread_read(uuid,uuid,uuid,uuid)','message_threads(uuid)','message_contacts()','create_fees(uuid,uuid,text,integer,date)','record_payment(uuid,integer,text,text,date)','void_payment(uuid,text)','delete_fee(uuid)','org_fees(uuid)','my_fees()','child_fees(uuid)','org_family_codes(uuid)','org_reset_family_code(uuid,uuid)','org_unlink_parent(uuid,uuid,uuid)','test_editable(uuid)','topic_quiz(uuid)','submit_topic_quiz(uuid,jsonb)','record_ai_quiz(uuid,integer,integer)','start_test(uuid)','submit_test(uuid,jsonb)']
+    'can_see_subject(uuid)','can_see_topic(uuid)','can_mark(uuid,uuid)','can_mark_session(uuid)','can_manage_roster(uuid)','teaches_test(uuid)','teaches_assignment(uuid)','can_see_assignment(uuid)','msg_ok(uuid)','send_message(uuid,uuid,uuid,uuid,text)','mark_thread_read(uuid,uuid,uuid,uuid)','message_threads(uuid)','message_contacts()','create_fees(uuid,uuid,text,integer,date)','create_fee_list(uuid,text,date,jsonb)','record_payment(uuid,integer,text,text,date)','void_payment(uuid,text)','delete_fee(uuid)','org_fees(uuid)','my_fees()','child_fees(uuid)','org_family_codes(uuid)','org_reset_family_code(uuid,uuid)','org_unlink_parent(uuid,uuid,uuid)','test_editable(uuid)','topic_quiz(uuid)','submit_topic_quiz(uuid,jsonb)','record_ai_quiz(uuid,integer,integer)','start_test(uuid)','submit_test(uuid,jsonb)']
   loop
     execute format('revoke execute on function public.%s from public, anon', f);
     execute format('grant execute on function public.%s to authenticated', f);

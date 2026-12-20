@@ -213,6 +213,7 @@ const Classroom={
   async myFees(){return ok(await sb().rpc('my_fees'))||[];},
   async childFees(childId){return ok(await sb().rpc('child_fees',{p_child:childId}))||[];},
   async createFees(orgId,classId,title,amount,due){return ok(await sb().rpc('create_fees',{p_org:orgId,p_class:classId||null,p_title:title,p_amount:amount,p_due:due}));},
+  async createFeeList(orgId,title,due,items){return ok(await sb().rpc('create_fee_list',{p_org:orgId,p_title:title,p_due:due,p_items:items}));},
   async recordPayment(feeId,amount,method,note,paidOn){return ok(await sb().rpc('record_payment',{p_fee:feeId,p_amount:amount,p_method:method,p_note:note||'',p_paid_on:paidOn||null}));},
   async voidPayment(id,reason){ok(await sb().rpc('void_payment',{p_payment:id,p_reason:reason||''}));},
   async deleteFee(id){ok(await sb().rpc('delete_fee',{p_fee:id}));},

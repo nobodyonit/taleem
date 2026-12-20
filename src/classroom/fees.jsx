@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Classroom } from './api.js';
 import { ListSkel, LoadError, useAsync } from './ui.jsx';
 import { School } from '../school/api.js';
@@ -24,22 +24,49 @@ function printReceipt(org,fee,p){
   w.document.close();return true;}
 
 function FeeModal({open,onClose,org,classes,onSaved}){
-  const{toast}=useApp();const[f,setF]=useState({class_id:'',title:'',amount:'',due:''});const[err,setErr]=useState('');const[busy,setBusy]=useState(false);
+  const{toast}=useApp();
+  const[f,setF]=useState({class_id:'',title:'',amount:'',due:''});const[err,setErr]=useState('');const[busy,setBusy]=useState(false);
+  const[rows,setRows]=useState(null);const[loadErr,setLoadErr]=useState('');
+  // the students of the chosen class (or of the whole school), each with an include box and their own amount
+  useEffect(()=>{if(!open)return;let off=false;setRows(null);setLoadErr('');
+    (async()=>{try{
+      let list;
+      if(f.class_id){const m=await Classroom.members(f.class_id);list=m.map(x=>({id:x.student_id,name:x.name,roll:x.roll_number||''}));}
+      else{const p=await School.people(org.id);list=p.filter(x=>x.role==='student'&&x.status==='active').map(x=>({id:x.user_id,name:x.name,roll:x.roll_number||''})).sort((a,b)=>a.name.localeCompare(b.name));}
+      if(!off)setRows(list.map(x=>({...x,on:true,amount:''})));
+    }catch(e){if(!off)setLoadErr(e.detail||e.message);}})();
+    return()=>{off=true;};},[open,f.class_id,org.id]);
+  const setRow=(id,patch)=>setRows(rs=>rs.map(r=>r.id===id?{...r,...patch}:r));
+  const applyAll=()=>{const a=f.amount.trim();if(!(parseInt(a,10)>=1)){setErr('Type the amount first, then press Apply to everyone.');return;}setErr('');setRows(rs=>rs.map(r=>r.on?{...r,amount:a}:r));};
+  const chosen=(rows||[]).filter(r=>r.on);
   const save=async()=>{
-    const amt=parseInt(f.amount,10);
     if(!f.title.trim()){setErr('What is the fee for? (e.g. December tuition)');return;}
-    if(!(amt>=1&&amt<=10000000)){setErr('Enter a whole amount above zero.');return;}
     if(!/^\d{4}-\d{2}-\d{2}$/.test(f.due)){setErr('Pick a due date.');return;}
+    if(!chosen.length){setErr('Tick at least one student.');return;}
+    const bad=chosen.find(r=>{const n=parseInt(r.amount,10);return!(n>=1&&n<=10000000);});
+    if(bad){setErr('Enter an amount for '+bad.name+' (or untick them).');return;}
     setBusy(true);setErr('');
-    try{const n=await Classroom.createFees(org.id,f.class_id||null,f.title,amt,f.due);toast(n+' fee'+(n===1?'':'s')+' created.','success');setF({class_id:'',title:'',amount:'',due:''});onSaved();onClose();}
+    try{const n=await Classroom.createFeeList(org.id,f.title.trim(),f.due,chosen.map(r=>({student_id:r.id,class_id:f.class_id||null,amount:parseInt(r.amount,10)})));
+      toast(n+' fee'+(n===1?'':'s')+' created.','success');setF({class_id:'',title:'',amount:'',due:''});onSaved();onClose();}
     catch(e){setErr(e.detail||e.message);}setBusy(false);};
-  return <Modal open={open} onClose={onClose} width="max-w-md" title="New fee" footer={<><Btn variant="ghost" onClick={onClose}>Cancel</Btn><Btn variant="p" icon="check" loading={busy} onClick={save}>Create fee</Btn></>}>
+  return <Modal open={open} onClose={onClose} width="max-w-xl" title="New fee" footer={<><Btn variant="ghost" onClick={onClose}>Cancel</Btn><Btn variant="p" icon="check" loading={busy} onClick={save}>Create {chosen.length||''} fee{chosen.length===1?'':'s'}</Btn></>}>
     <div className="space-y-4" data-testid="fee-form">
-      <Field label="Charge to"><select className="inp" value={f.class_id} onChange={e=>setF(x=>({...x,class_id:e.target.value}))} aria-label="Charge to"><option value="">Every active student of the school</option>{classes.map(c=><option key={c.id} value={c.id}>{c.name}{c.section?' · '+c.section:''}</option>)}</select></Field>
-      <Field label="Title"><input className="inp" maxLength={100} value={f.title} onChange={e=>setF(x=>({...x,title:e.target.value}))} aria-label="Fee title" placeholder="e.g. December tuition"/></Field>
-      <div className="grid grid-cols-2 gap-3"><Field label="Amount per student"><input type="number" min={1} className="inp" value={f.amount} onChange={e=>setF(x=>({...x,amount:e.target.value}))} aria-label="Fee amount"/></Field>
+      <Field label="Charge to"><select className="inp" value={f.class_id} onChange={e=>setF(x=>({...x,class_id:e.target.value}))} aria-label="Charge to"><option value="">Students of the whole school</option>{classes.map(c=><option key={c.id} value={c.id}>{c.name}{c.section?' · '+c.section:''}</option>)}</select></Field>
+      <div className="grid grid-cols-2 gap-3"><Field label="Title"><input className="inp" maxLength={100} value={f.title} onChange={e=>setF(x=>({...x,title:e.target.value}))} aria-label="Fee title" placeholder="e.g. December tuition"/></Field>
         <Field label="Due date"><input type="date" className="inp" value={f.due} onChange={e=>setF(x=>({...x,due:e.target.value}))} aria-label="Fee due date"/></Field></div>
-      <p className="text-[11px] text-mut">This makes one fee record per student. It does not collect money: you record each payment when you receive it.</p>
+      <div className="rounded-xl border border-line p-3 space-y-2">
+        <div className="flex flex-wrap items-end gap-2"><div className="flex-1 min-w-[140px]"><label className="text-xs font-semibold text-mut" htmlFor="fee-all">Same amount for everyone</label><input id="fee-all" type="number" min={1} className="inp mt-1" value={f.amount} onChange={e=>setF(x=>({...x,amount:e.target.value}))} aria-label="Fee amount" placeholder="e.g. 5000"/></div>
+          <Btn variant="ghost" onClick={applyAll}>Apply to everyone</Btn></div>
+        <p className="text-[11px] text-mut">Every student can have a different amount: change it in the list below (a discount, a scholarship, a sibling).</p>
+        {rows===null&&!loadErr?<p className="text-xs text-mut">Loading students…</p>:loadErr?<p className="text-xs text-coral">{loadErr}</p>:!rows.length?<p className="text-xs text-mut">There are no active students here yet.</p>
+        :<><div className="flex items-center justify-between text-[11px] text-mut"><span>{chosen.length} of {rows.length} students ticked</span>
+            <span className="flex gap-3"><button type="button" className="text-violet hover:underline" onClick={()=>setRows(rs=>rs.map(r=>({...r,on:true})))}>Tick all</button><button type="button" className="text-violet hover:underline" onClick={()=>setRows(rs=>rs.map(r=>({...r,on:false})))}>Untick all</button></span></div>
+          <div className="space-y-1.5 max-h-64 overflow-y-auto pr-1" data-testid="fee-students">{rows.map(r=><div key={r.id} className={cls('flex items-center gap-2 rounded-lg border px-2.5 py-1.5',r.on?'border-line bg-surface2':'border-line opacity-50')} data-testid="fee-student">
+            <input type="checkbox" checked={r.on} onChange={e=>setRow(r.id,{on:e.target.checked})} aria-label={'Charge '+r.name}/>
+            <span className="text-sm flex-1 truncate">{r.name}{r.roll&&<span className="text-[11px] text-mut"> · roll {r.roll}</span>}</span>
+            <input type="number" min={1} className="inp !w-28 !py-1 !text-sm" value={r.amount} disabled={!r.on} onChange={e=>setRow(r.id,{amount:e.target.value})} aria-label={'Amount for '+r.name} placeholder="Amount"/></div>)}</div></>}
+      </div>
+      <p className="text-[11px] text-mut">This makes one fee record per ticked student. It does not collect money: you record each payment when you receive it.</p>
       {err&&<p className="text-xs text-coral" role="alert">{err}</p>}</div></Modal>;
 }
 
