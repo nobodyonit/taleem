@@ -129,3 +129,8 @@ npm run dev
 | A student gets "This class is only for students of its school" | They need to join the school first (Settings → My school), or the school can allow outside students in School settings. |
 | A parent says the family code is wrong | Codes are 8 letters/numbers. If the student made a **New code**, the old one stops working for new parents; ask for the current one. |
 | Students' AI keys stopped working after a change | `KEY_ENCRYPTION_SECRET` was changed. Put the old value back, or students add their keys again. |
+
+## Mistake Detective: more languages + AI second step
+- Code Detective now checks Python, JavaScript, **C++, Java and SQL** with local rules (no API).
+- After the rules, a **Check deeper with AI** button asks the student's own AI key for logic errors. If the rules find nothing, the AI step runs by itself. Findings are labelled "Found by rules" or "Found by AI". AI output is text only and never run.
+- Without a key, offline, or when the school switched AI off, the rule results still show with a short explanation. Code over ~150 lines is not sent to the AI. No database change.

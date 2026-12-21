@@ -61,6 +61,39 @@ function shapeQuiz(text, finish, chunks, providerLabel) {
   return { questions };
 }
 
+const DETECT_LANGS = { python: 'Python', js: 'JavaScript', cpp: 'C++', java: 'Java', sql: 'SQL', c: 'C', other: 'the language you recognise' };
+
+function detectPrompt(level, lang, goal, ruleTitles) {
+  return (
+    `You are the bug detective inside Taleem Nest, a study app. A student pasted ${DETECT_LANGS[lang] || DETECT_LANGS.other} code. ` +
+    `Simple rule checks already ran${ruleTitles.length ? ' and found: ' + ruleTitles.join('; ') : ' and found nothing'}. Do NOT repeat those. ` +
+    `Find LOGIC errors and real bugs those checks cannot see: wrong conditions, wrong results, loops that never end or run too often, wrong variable used, missing cases, wrong order of steps, edge cases (empty input, zero, negative), wrong SQL joins or filters. ` +
+    (goal ? `What the student wants the code to do: ${goal}. Check the code against that goal. ` : '') +
+    `Explain for a ${level} student. Point to the exact line number (counting from 1) and say WHY it is wrong, but give a hint or a one-line fix, never a full rewritten program. ` +
+    `Only report problems you are fairly sure about; if the code looks correct say so. At most 6 findings. ` +
+    `Answer with a single JSON object and nothing else: {"verdict": one short sentence, "findings":[{"line": integer, "sev": "error" or "warn", "title": short, "why": string, "concept": short topic name, "fix": string, "practice": one short practice task}]}.`
+  );
+}
+
+function shapeDetect(text, finish, providerLabel, lineCount) {
+  const parsed = parseJsonLoose(text);
+  if (!parsed && finish === 'length') throw httpError(502, 'truncated', { detail: 'The answer was cut off. Try again with less code.' });
+  if (!parsed || typeof parsed !== 'object') throw httpError(502, 'empty-answer', { detail: `${providerLabel} did not return a usable answer. Try again.` });
+  const findings = (Array.isArray(parsed.findings) ? parsed.findings : [])
+    .map((f) => ({
+      line: Math.min(Math.max(Math.trunc(+(f && f.line)) || 1, 1), Math.max(lineCount, 1)),
+      sev: f && f.sev === 'error' ? 'error' : 'warn',
+      title: String((f && f.title) || '').trim().slice(0, 120),
+      why: String((f && f.why) || '').trim().slice(0, 700),
+      concept: String((f && f.concept) || 'Logic').trim().slice(0, 60),
+      fix: String((f && f.fix) || '').trim().slice(0, 500),
+      practice: String((f && f.practice) || '').trim().slice(0, 300),
+    }))
+    .filter((f) => f.title && f.why)
+    .slice(0, 6);
+  return { findings, verdict: String(parsed.verdict || '').trim().slice(0, 300) };
+}
+
 function systemPrompt(level, chunks) {
   let s =
     `You are the study helper inside Taleem Nest, a friendly assistant for school, college and university students. ` +
@@ -107,11 +140,16 @@ export default route(['POST'], async (req, res) => {
   const messages = normalizeMessages(body.messages);
   const level = LEVELS.includes(body.level) ? body.level : 'Intermediate';
   const question = messages[messages.length - 1].content;
-  const chunks = selectChunks(cleanChunks(body.context_chunks), question);
+  const detect = body.mode === 'detect';
+  const chunks = detect ? [] : selectChunks(cleanChunks(body.context_chunks), question);
   const quiz = body.mode === 'quiz';
+  const dLang = Object.prototype.hasOwnProperty.call(DETECT_LANGS, body.lang) ? body.lang : 'other';
+  const dGoal = typeof body.goal === 'string' ? body.goal.replace(/\s+/g, ' ').trim().slice(0, 300) : '';
+  const dRules = (Array.isArray(body.rules) ? body.rules : []).filter((x) => typeof x === 'string').map((x) => x.slice(0, 80)).slice(0, 12);
+  const dLines = detect ? question.split('\n').length : 0;
   const count = Math.max(3, Math.min(10, Math.trunc(+body.count) || 5));
   if (quiz && !chunks.length) throw httpError(400, 'no-lesson', { detail: 'This topic has no lesson text to make a quiz from.' });
-  const request = { system: quiz ? quizPrompt(level, chunks, count) : systemPrompt(level, chunks), messages };
+  const request = { system: detect ? detectPrompt(level, dLang, dGoal, dRules) : quiz ? quizPrompt(level, chunks, count) : systemPrompt(level, chunks), messages };
 
   const keys = await listKeysWithSecrets(user.id);
   let first = keys[0];
@@ -136,7 +174,7 @@ export default route(['POST'], async (req, res) => {
       try {
         const secret = secretOf(k, user.id);
         const out = await ADAPTERS[k.provider].chat(secret, model, request, deadline, k);
-        const answer = quiz ? shapeQuiz(out.text, out.finish, chunks, label) : shapeAnswer(out.text, out.finish, chunks, label);
+        const answer = detect ? shapeDetect(out.text, out.finish, label, dLines) : quiz ? shapeQuiz(out.text, out.finish, chunks, label) : shapeAnswer(out.text, out.finish, chunks, label);
         await patchKey(user.id, k.id, { last_used_at: new Date().toISOString(), last_error: null }).catch(() => {});
         return send(res, 200, { ...answer, provider: k.provider, model, keyId: k.id, keyLabel: k.label, fallbackFrom });
       } catch (e) {

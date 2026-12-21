@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { JS_EXAMPLE, MATH_EXAMPLE, PY_EXAMPLE, analyzeCode } from '../engines/codeDetective.js';
+import { AI } from '../ai/assistant.js';
+import { CPP_EXAMPLE, JAVA_EXAMPLE, JS_EXAMPLE, MATH_EXAMPLE, PY_EXAMPLE, SQL_EXAMPLE, analyzeCode } from '../engines/codeDetective.js';
 import { analyzeMath, genPractice } from '../engines/mathDetective.js';
 import { Sound } from '../lib/sound.js';
 import { PALETTE, cls, fmtNum, hexA } from '../lib/utils.js';
@@ -8,12 +9,38 @@ import { Icon } from '../ui/Icon.jsx';
 import { Btn, Chip, Empty, PageHead, Seg, useApp } from '../ui/primitives.jsx';
 
 /* ================= MISTAKE DETECTIVE PAGE ================= */
+const LANGS=[{value:'python',label:'Python'},{value:'js',label:'JavaScript'},{value:'cpp',label:'C++'},{value:'java',label:'Java'},{value:'sql',label:'SQL'}];
+const EXAMPLES={python:PY_EXAMPLE,js:JS_EXAMPLE,cpp:CPP_EXAMPLE,java:JAVA_EXAMPLE,sql:SQL_EXAMPLE};
+const PLACEHOLDERS={python:'def foo(x):\n    ...',js:'const arr = [1,2,3];\n...',cpp:'#include <iostream>\nusing namespace std;\nint main() {\n  ...\n}',java:'public class Main {\n  public static void main(String[] args) {\n    ...\n  }\n}',sql:'SELECT name, marks\nFROM students\nWHERE ...;'};
+const AI_MAX_CHARS=5500;
+const aiCodeMessage=(e)=>{
+  const c=e&&e.message;
+  if(c==='ai-off-by-school')return 'Your school has turned off the AI helper, so only the rule checks are available.';
+  if(c==='no-key')return 'Add an AI key in Settings (Gemini is free) to let the AI look for logic errors.';
+  if(c==='no-backend')return 'The AI check needs the online version of Taleem Nest. The rule checks above still work offline.';
+  return (e&&e.detail)||'The AI could not check this right now. The rule results above are still valid. Try again in a moment.';
+};
+function FindingCard({f,code,source}){
+  const col=f.sev==='error'?'coral':'amber';
+  return <div className="card p-4" style={{borderColor:hexA(PALETTE[col],0.4)}} data-testid="finding" data-source={source}>
+    <div className="flex items-center gap-2 mb-2 flex-wrap">
+      <Chip color={col}>Line {f.line} · {f.sev}</Chip><span className="font-semibold text-sm">{f.title}</span>
+      <Chip color={source==='ai'?'violet':'sky'} className="ml-auto !text-[9px]">{source==='ai'?'Found by AI':'Found by rules'}</Chip></div>
+    <pre className="code bg-surface2 border border-line rounded-lg px-3 py-2 mb-2.5 overflow-x-auto"><span className="text-mut select-none">{f.line} │ </span><span style={{color:`var(--${col}-t)`}}>{(code.split('\n')[f.line-1]||'').trim()}</span></pre>
+    <div className="space-y-1.5 text-xs">
+      <p><span className="font-bold text-mut uppercase text-[9px] tracking-wide">Why · </span><span className="text-mut">{f.why}</span></p>
+      <p><span className="font-bold text-mut uppercase text-[9px] tracking-wide">Concept · </span><Chip color="violet" className="!text-[9px] !py-0">{f.concept}</Chip></p>
+      <p style={{color:'var(--mint-t)'}}><span className="font-bold uppercase text-[9px] tracking-wide">Fix · </span>{f.fix}</p>
+      {f.practice&&<p style={{color:'var(--cyan-t)'}}><span className="font-bold uppercase text-[9px] tracking-wide">Practice · </span>{f.practice}</p>}</div>
+  </div>;
+}
 function DetectivePage(){
-  const{nav,toast}=useApp();
+  const{nav,toast,aiAllowed}=useApp();
   const[tab,setTab]=useState('math');
   const[mathText,setMathText]=useState('');const[mathRes,setMathRes]=useState(null);const[hintShown,setHintShown]=useState(false);const[fixShown,setFixShown]=useState(false);
   const[practice,setPractice]=useState(null);const[practiceAns,setPracticeAns]=useState('');const[practiceState,setPracticeState]=useState(null);const[showSteps,setShowSteps]=useState(false);
   const[code,setCode]=useState('');const[lang,setLang]=useState('python');const[codeRes,setCodeRes]=useState(null);
+  const[goal,setGoal]=useState('');const[ai,setAi]=useState({stage:'idle'});   // stage: idle | loading | done | error
   const runMath=()=>{const r=analyzeMath(mathText);setMathRes(r);setHintShown(false);setFixShown(false);setPractice(null);setPracticeState(null);
     if(r.error)toast(r.error,'warn');};
   const newPractice=()=>{setPractice(genPractice());setPracticeAns('');setPracticeState(null);setShowSteps(false);};
@@ -22,7 +49,16 @@ function DetectivePage(){
     if(Math.abs(v-practice.answer)<1e-6){setPracticeState('correct');Sound.play('correct');}
     else{setPracticeState('wrong');Sound.play('wrong');
       store.insert('mistakes',{source:'detective',topic_id:null,topic_name:'Linear equations',subject_id:null,question:practice.problem,given_answer:practiceAns,correct_answer:'x = '+practice.answer,concept:'Equation balance',resolved:false});}};
-  const runCode=()=>{const r=analyzeCode(code,lang);setCodeRes(r);if(r.error)toast(r.error,'warn');};
+  const canAi=store.engine==='cloud'&&!!store.hosted&&aiAllowed;
+  const runAi=async(rules,codeText,language)=>{
+    if(codeText.length>AI_MAX_CHARS){setAi({stage:'error',msg:'This code is too long for the AI check (about 150 lines). Paste just the part you doubt.'});return;}
+    setAi({stage:'loading'});
+    try{const res=await AI.call('/api/ai/chat',{mode:'detect',lang:language,goal:goal.trim(),rules:rules.map(f=>f.title),messages:[{role:'user',content:codeText}]});
+      setAi({stage:'done',findings:res.findings||[],verdict:res.verdict||'',provider:res.provider});}
+    catch(e){setAi({stage:'error',msg:aiCodeMessage(e)});}};
+  // rules first; only when they find nothing does the AI run on its own (a student can also press "Check deeper with AI")
+  const runCode=()=>{const r=analyzeCode(code,lang);setCodeRes(r);setAi({stage:'idle'});if(r.error){toast(r.error,'warn');return;}
+    if(r.findings.length===0&&canAi)runAi([],code,lang);};
   return <div>
     <PageHead title="Mistake Detective" sub="Find the FIRST wrong step in math, or real bugs with line numbers in code" actions={
       <Seg options={[{value:'math',label:'Math steps',icon:'calc'},{value:'code',label:'Code bugs',icon:'code'}]} value={tab} onChange={setTab}/>}/>
@@ -85,9 +121,10 @@ function DetectivePage(){
       <div className="card p-5">
         <div className="flex items-center justify-between mb-3 flex-wrap gap-2">
           <h3 className="font-display font-semibold flex items-center gap-2"><Icon name="code" size={16} className="text-magenta"/>Paste your code</h3>
-          <div className="flex gap-2"><Seg size="sm" options={[{value:'python',label:'Python'},{value:'js',label:'JavaScript'}]} value={lang} onChange={v=>{setLang(v);setCodeRes(null);}}/>
-            <Btn size="sm" variant="s" icon="wand" onClick={()=>{setCode(lang==='python'?PY_EXAMPLE:JS_EXAMPLE);setCodeRes(null);}}>Example</Btn></div></div>
-        <textarea className="inp font-mono !text-xs min-h-[240px]" value={code} onChange={e=>setCode(e.target.value)} placeholder={lang==='python'?'def foo(x):\n    ...':'const arr = [1,2,3];\n...'}/>
+          <div className="flex gap-2"><Seg size="sm" options={LANGS} value={lang} onChange={v=>{setLang(v);setCodeRes(null);setAi({stage:'idle'});}}/>
+            <Btn size="sm" variant="s" icon="wand" onClick={()=>{setCode(EXAMPLES[lang]);setCodeRes(null);setAi({stage:'idle'});}}>Example</Btn></div></div>
+        <textarea className="inp font-mono !text-xs min-h-[240px]" value={code} onChange={e=>setCode(e.target.value)} placeholder={PLACEHOLDERS[lang]} aria-label="Code to scan" spellCheck={false}/>
+        <input className="inp mt-3 !text-xs" value={goal} maxLength={300} onChange={e=>setGoal(e.target.value)} placeholder="Optional: what should this code do? (helps the AI find logic errors)" aria-label="What should the code do"/>
         <Btn variant="p" icon="bug" className="w-full mt-3" onClick={runCode} disabled={!code.trim()}>Scan for bugs</Btn>
       </div>
       <div>
@@ -98,16 +135,17 @@ function DetectivePage(){
             <div className="flex items-center gap-2 font-display font-semibold mb-1" style={{color:'var(--mint-t)'}}><Icon name="checkCircle" size={17}/>No issues found by local rules</div>
             <p className="text-xs text-mut">{codeRes.scope} For logic-level review, ask the assistant (uses your AI key when connected).</p></div>
           :<div className="card px-4 py-3 flex items-center gap-2"><Chip color="coral">{codeRes.findings.filter(f=>f.sev==='error').length} errors</Chip><Chip color="amber">{codeRes.findings.filter(f=>f.sev==='warn').length} warnings</Chip><span className="text-xs text-mut ml-auto">{codeRes.lines} lines scanned</span></div>}
-          {codeRes.findings.map((f,i)=><div key={i} className="card p-4" style={{borderColor:hexA(PALETTE[f.sev==='error'?'coral':'amber'],0.4)}}>
-            <div className="flex items-center gap-2 mb-2 flex-wrap">
-              <Chip color={f.sev==='error'?'coral':'amber'}>Line {f.line} · {f.sev}</Chip><span className="font-semibold text-sm">{f.title}</span></div>
-            <pre className="code bg-surface2 border border-line rounded-lg px-3 py-2 mb-2.5 overflow-x-auto"><span className="text-mut select-none">{f.line} │ </span><span style={{color:`var(--${f.sev==='error'?'coral':'amber'}-t)`}}>{(code.split('\n')[f.line-1]||'').trim()}</span></pre>
-            <div className="space-y-1.5 text-xs">
-              <p><span className="font-bold text-mut uppercase text-[9px] tracking-wide">Why · </span><span className="text-mut">{f.why}</span></p>
-              <p><span className="font-bold text-mut uppercase text-[9px] tracking-wide">Concept · </span><Chip color="violet" className="!text-[9px] !py-0">{f.concept}</Chip></p>
-              <p style={{color:'var(--mint-t)'}}><span className="font-bold uppercase text-[9px] tracking-wide">Fix · </span>{f.fix}</p>
-              <p style={{color:'var(--cyan-t)'}}><span className="font-bold uppercase text-[9px] tracking-wide">Practice · </span>{f.practice}</p></div>
-          </div>)}
+          {codeRes.findings.map((f,i)=><FindingCard key={'r'+i} f={f} code={code} source="rules"/>)}
+          {ai.stage==='done'&&<>
+            {ai.findings.length>0&&<div className="card px-4 py-2.5 text-xs flex items-center gap-2 flex-wrap" data-testid="ai-summary"><Chip color="violet"><Icon name="sparkles" size={10}/>AI review</Chip><span className="text-mut">{ai.verdict||'The AI found possible logic problems.'}</span></div>}
+            {ai.findings.map((f,i)=><FindingCard key={'a'+i} f={f} code={code} source="ai"/>)}
+            {ai.findings.length===0&&<div className="card p-4" style={{borderColor:hexA(PALETTE.mint,0.4)}} data-testid="ai-clean"><div className="flex items-center gap-2 font-display font-semibold text-sm mb-1" style={{color:'var(--mint-t)'}}><Icon name="checkCircle" size={16}/>The AI found no logic errors</div><p className="text-xs text-mut">{ai.verdict||'It looks correct.'}</p></div>}
+            <p className="text-[11px] text-mut px-1">AI can be wrong. Treat its findings as hints to check, and run your code to confirm.</p></>}
+          {ai.stage==='loading'&&<div className="card p-4 text-sm text-mut flex items-center gap-2" data-testid="ai-loading"><Icon name="sparkles" size={15} className="text-violet"/>{codeRes.findings.length===0?'The rules found nothing, so the AI is checking the logic…':'The AI is looking for logic errors…'}</div>}
+          {ai.stage==='error'&&<div className="card p-4 text-xs text-mut" data-testid="ai-error" role="status">{ai.msg}{!canAi&&aiAllowed&&<> <button className="text-violet underline" onClick={()=>nav('/app/settings')}>Open Settings</button></>}</div>}
+          {ai.stage==='idle'&&!codeRes.error&&(canAi
+            ?<Btn variant="s" icon="sparkles" className="w-full" onClick={()=>runAi(codeRes.findings,code,lang)} data-testid="ai-check">Check deeper with AI</Btn>
+            :<p className="text-[11px] text-mut px-1" data-testid="ai-unavailable">{!aiAllowed?'Your school has turned off the AI helper, so only the rule checks run.':'Sign in online and add an AI key in Settings to let the AI look for logic errors too.'}</p>)}
         </div>}
       </div>
     </div>}
