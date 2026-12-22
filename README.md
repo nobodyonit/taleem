@@ -134,3 +134,6 @@ npm run dev
 - Code Detective now checks Python, JavaScript, **C++, Java and SQL** with local rules (no API).
 - After the rules, a **Check deeper with AI** button asks the student's own AI key for logic errors. If the rules find nothing, the AI step runs by itself. Findings are labelled "Found by rules" or "Found by AI". AI output is text only and never run.
 - Without a key, offline, or when the school switched AI off, the rule results still show with a short explanation. Code over ~150 lines is not sent to the AI. No database change.
+
+## Links on topics
+Teachers (class topics) and students (their own subject topics) can add up to 8 links per topic: document, website, YouTube video or a shared AI chat. The type is detected from the address (or chosen by hand). Only http/https links are accepted, they open in a new tab, and nothing is embedded or fetched. No database change.
