@@ -6,7 +6,7 @@ import { TTS } from '../lib/tts.js';
 import { PALETTE, cls, dayKey, hexA, nowISO } from '../lib/utils.js';
 import { store } from '../store/store.js';
 import { Icon } from '../ui/Icon.jsx';
-import { BandChip, Btn, Chip, Modal, PageHead, Ring, Seg, useApp, useRows } from '../ui/primitives.jsx';
+import { BandChip, Btn, Chip, Modal, Empty, PageHead, Ring, Seg, useApp, useRows } from '../ui/primitives.jsx';
 
 /* ================= LEARN & QUIZ PAGE ================= */
 function LearnPage(){
@@ -72,16 +72,21 @@ function LearnPage(){
   };
   const exitQuiz=()=>{clearInterval(timerRef.current);setQuiz(null);setStage('lesson');setExitConfirm(false);toast('Attempt discarded — nothing was saved.','info');};
   const nextTopic=()=>{const sib=topicsOfSubject(topic.subj);const i=sib.findIndex(t=>t.id===topic.id);openLesson(sib[(i+1)%sib.length]);};
+  const realAccount=store.engine==='cloud';const[showSample,setShowSample]=useState(false);const showLib=!realAccount||showSample;
   const catalog=Object.entries(SUBJECT_DEFS).map(([key,def])=>({...def,key,topics:topicsOfSubject(key)}));
   const customSubjects=subjects.filter(s=>(s.topics||[]).length>0);
   /* ---- PICK ---- */
   if(stage==='pick')return <div>
     <PageHead title="Learn & Quiz" sub="Learn → Quiz → Improve · the loop that builds real mastery"/>
-    <div className="card px-4 py-3 mb-5 flex items-center gap-3 flex-wrap" style={{borderColor:hexA(PALETTE.mint,0.35),background:hexA(PALETTE.mint,0.05)}}>
+    {realAccount&&customSubjects.length===0&&<div className="card" data-testid="learn-empty"><Empty icon="cap" title="No topics yet" body="Your topics appear here when you add a subject with topics, or when your teacher publishes lessons in a class you joined." cta="Open My Subjects" onCta={()=>nav('/app/subjects')}/></div>}
+    {realAccount&&<div className="card px-4 py-3 mb-5 flex items-center gap-3 flex-wrap">
+      <Icon name="library" size={17} className="text-mut"/><span className="text-sm flex-1 text-mut">{showSample?'Showing the built-in sample lessons (Python, Calculus, Data Structures, Linear Algebra).':'Want practice material? The app includes optional sample lessons for university subjects.'}</span>
+      <Btn size="sm" variant="s" onClick={()=>setShowSample(v=>!v)} data-testid="toggle-sample">{showSample?'Hide sample lessons':'Show sample lessons'}</Btn></div>}
+    {!realAccount&&<div className="card px-4 py-3 mb-5 flex items-center gap-3 flex-wrap" style={{borderColor:hexA(PALETTE.mint,0.35),background:hexA(PALETTE.mint,0.05)}}>
       <Icon name="library" size={17} className="text-mint"/><span className="text-sm flex-1"><b>17-topic offline library</b> — real lessons, worked examples and 102 quiz questions. Works before any API key exists.</span>
-      <Chip color="mint"><Icon name="database" size={10}/>Local engine</Chip></div>
+      <Chip color="mint"><Icon name="database" size={10}/>Local engine</Chip></div>}
     <div className="space-y-5">
-      {catalog.map(c=><div key={c.key} className="card p-5">
+      {showLib&&catalog.map(c=><div key={c.key} className="card p-5">
         <div className="flex items-center gap-3 mb-4">
           <span className="w-10 h-10 rounded-xl flex items-center justify-center" style={{background:hexA(PALETTE[c.color],0.16),color:PALETTE[c.color]}}><Icon name={c.icon} size={19}/></span>
           <div className="flex-1"><h3 className="font-display font-semibold">{c.name}</h3><div className="text-[11px] text-mut">{c.topics.length} topics · 3 levels each</div></div>

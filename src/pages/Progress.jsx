@@ -10,8 +10,10 @@ import { BandChip, Btn, Chip, Empty, PageHead, Spark, useApp, useRows } from '..
 function ProgressPage(){
   const{nav,toast}=useApp();
   const progress=useRows('learning_progress'),mistakes=useRows('mistakes'),attempts=useRows('quiz_attempts');
+  const subjects=useRows('subjects');const real=store.engine==='cloud';
+  const libKeys=real?new Set(subjects.filter(s=>s.lib).map(s=>s.lib)):null;   // real accounts: only sample subjects they added
   const studied=new Set(progress.map(p=>p.topic_id));
-  const notStudied=LIB.filter(t=>!studied.has(t.id));
+  const notStudied=LIB.filter(t=>!studied.has(t.id)&&(!libKeys||libKeys.has(t.subj)));
   const recommendations=useMemo(()=>{
     const recs=[];
     progress.filter(p=>p.band==='weak').sort((a,b)=>a.score-b.score).slice(0,2).forEach(p=>recs.push({topic:LIB_BY_ID[p.topic_id],reason:'Weak ('+p.score+') — repair with an easier relearn + new variant quiz.',tone:'coral'}));
@@ -30,7 +32,7 @@ function ProgressPage(){
     </div>
     <div className="mb-5">
       <h3 className="font-display font-semibold mb-3 flex items-center gap-2"><Icon name="bulb" size={16} className="text-amber"/>Study next</h3>
-      {recommendations.length===0?<div className="card p-5 text-sm flex items-center gap-2" style={{color:'var(--mint-t)'}}><Icon name="award" size={17}/>Everything is Strong. Take on new topics or raise the difficulty with the assistant.</div>
+      {recommendations.length===0?<div className="card p-5 text-sm flex items-center gap-2" style={{color:progress.length===0?'var(--text-mut,inherit)':'var(--mint-t)'}}><Icon name="award" size={17}/>{progress.length===0?'Nothing to study yet. Add a subject with topics or take a quiz in your class, and suggestions appear here.':'Everything is Strong. Take on new topics or raise the difficulty with the assistant.'}</div>
       :<div className="grid sm:grid-cols-3 gap-3">{recommendations.map((r,i)=><div key={i} className="card card-h p-4">
         <Chip color={r.tone} className="mb-2">{r.tone==='coral'?'Repair':r.tone==='sky'?'Explore':'Push to Strong'}</Chip>
         <div className="font-semibold text-sm mb-1">{r.topic.name}</div>
@@ -39,7 +41,7 @@ function ProgressPage(){
     </div>
     <h3 className="font-display font-semibold mb-3 flex items-center gap-2"><Icon name="gauge" size={16} className="text-cyan"/>Topic mastery</h3>
     <div className="space-y-4 mb-6">
-      {Object.entries(SUBJECT_DEFS).map(([key,def])=>{const topics=topicsOfSubject(key);
+      {Object.entries(SUBJECT_DEFS).filter(([key])=>!libKeys||libKeys.has(key)).map(([key,def])=>{const topics=topicsOfSubject(key);
         return <div key={key} className="card p-4">
           <div className="flex items-center gap-2 mb-3"><span className="w-7 h-7 rounded-lg flex items-center justify-center" style={{background:hexA(PALETTE[def.color],0.15),color:PALETTE[def.color]}}><Icon name={def.icon} size={14}/></span>
             <span className="font-display font-semibold text-sm">{def.name}</span></div>

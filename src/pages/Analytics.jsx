@@ -1,6 +1,7 @@
 import React, { useMemo } from 'react';
 import { LIB, LIB_BY_ID, SUBJECT_DEFS, topicsOfSubject } from '../data/library.js';
 import { PALETTE, buildCSV, dayKey, download, fmtDate } from '../lib/utils.js';
+import { store } from '../store/store.js';
 import { Icon } from '../ui/Icon.jsx';
 import { AreaChart, BarsChart, DonutChart, RadarChart, TrendChart } from '../ui/charts.jsx';
 import { Btn, Empty, PageHead, useApp, useRows } from '../ui/primitives.jsx';
@@ -18,7 +19,8 @@ function AnalyticsPage(){
       if(ps.length)axes.push({label:def.name.split(' ')[0],value:ps.reduce((a,p)=>a+p.score,0)/ps.length,color:PALETTE[def.color]});});
     subjects.filter(s=>!s.lib).forEach(s=>{const ps=progress.filter(p=>p.subject_id===s.id);if(ps.length)axes.push({label:s.name.slice(0,10),value:ps.reduce((a,p)=>a+p.score,0)/ps.length,color:PALETTE[s.color]});});
     return axes;},[progress,subjects]);
-  const donut=useMemo(()=>{const counts={strong:0,moderate:0,weak:0,none:LIB.length-progress.filter(p=>LIB_BY_ID[p.topic_id]).length};
+  const donut=useMemo(()=>{const real=store.engine==='cloud';const mine=real?subjects.reduce((a,s)=>a+(s.lib?topicsOfSubject(s.lib).length:0)+((s.topics||[]).length),0):LIB.length;
+    const counts={strong:0,moderate:0,weak:0,none:mine-progress.length};
     progress.forEach(p=>{if(counts[p.band]!==undefined)counts[p.band]++;});
     return[{label:'Strong',value:counts.strong,color:PALETTE.mint},{label:'Moderate',value:counts.moderate,color:PALETTE.amber},{label:'Weak',value:counts.weak,color:PALETTE.coral},{label:'Not studied',value:Math.max(0,counts.none),color:'#4A5578'}];},[progress]);
   const trend=useMemo(()=>attempts.slice().sort((a,b)=>a.created_at.localeCompare(b.created_at)).map(a=>({label:fmtDate(a.created_at),score:a.score,topic:a.topic_name})),[attempts]);
@@ -38,7 +40,7 @@ function AnalyticsPage(){
     {!hasData?<div className="card"><Empty icon="bars" title="No data to chart yet" body="Take a quiz or explore the demo workspace — analytics light up with your first records." cta="Take a quiz" onCta={()=>nav('/app/learn')}/></div>
     :<div className="grid lg:grid-cols-2 gap-4">
       <div className="card p-5"><h3 className="font-display font-semibold flex items-center gap-2 mb-2"><Icon name="bars" size={16} className="text-violet"/>This week's minutes</h3><BarsChart data={weekly}/></div>
-      <div className="card p-5"><h3 className="font-display font-semibold flex items-center gap-2 mb-2"><Icon name="pie" size={16} className="text-magenta"/>Mastery distribution</h3><DonutChart parts={donut}/></div>
+      <div className="card p-5"><h3 className="font-display font-semibold flex items-center gap-2 mb-2"><Icon name="pie" size={16} className="text-magenta"/>Mastery distribution</h3>{donut.reduce((a,p)=>a+p.value,0)===0?<Empty small icon="pie" title="No topics yet" body="Add a subject with topics, or take a quiz in a class, and your mastery shows here."/>:<DonutChart parts={donut}/>}</div>
       <div className="card p-5 lg:col-span-2"><h3 className="font-display font-semibold flex items-center gap-2 mb-2"><Icon name="activity" size={16} className="text-cyan"/>56-day activity</h3><AreaChart data={area}/></div>
       <div className="card p-5"><h3 className="font-display font-semibold flex items-center gap-2 mb-2"><Icon name="target" size={16} className="text-mint"/>Subject radar</h3>
         {radar.length>=3?<RadarChart axes={radar}/>:<Empty small icon="target" title="Need 3+ studied subjects" body="Score topics in at least three subjects to unlock the radar."/>}</div>

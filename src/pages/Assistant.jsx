@@ -1,3 +1,4 @@
+import { NO_TEXT } from '../lib/files.js';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AI } from '../ai/assistant.js';
 import { LEVELS } from '../data/library.js';
@@ -84,11 +85,15 @@ function AssistantPage(){
     if(conv.title==='New conversation')store.update('chat_conversations',conv.id,{title:msg.slice(0,48)+(msg.length>48?'…':''),level});
     store.update('chat_conversations',conv.id,{updated_at:nowISO()});
     const docId=docOverride!==undefined?docOverride:conv.document_id;
-    const docChunks=docId?chunks.filter(c=>c.document_id===docId):null;
+    const allDocChunks=docId?chunks.filter(c=>c.document_id===docId):null;
+    const docChunks=allDocChunks?allDocChunks.filter(c=>!String(c.content).includes(NO_TEXT)):null;
+    const pictureOnly=!!allDocChunks&&allDocChunks.length>0&&docChunks.length===0;
     const fresh=store.list('chat_conversations').find(c=>c.id===conv.id)||conv;
     const chosen=keys.find(k=>k.id===fresh.ai_key_id);
     let answer=null;
-    try{
+    if(pictureOnly){await new Promise(r=>setTimeout(r,300));
+      answer={content:'I cannot read this document: its pages are pictures (a scan or photos), so there is no text for me to use, and AI models cannot see the pictures here. Please upload a version with selectable text, or type or paste the question text into a .txt file and attach that. Re-uploading also tries to read pictures automatically.',source:'local',model:null,key_label:null,fallback_from:[],citations:[],follow:[]};}
+    else try{
       const history=store.list('chat_messages').filter(m=>m.conversation_id===conv.id&&m.id!==um.id).sort((a,b)=>a.created_at.localeCompare(b.created_at)).slice(-8).map(m=>({role:m.role,content:m.content}));
       const res=await AI.call('/api/ai/chat',{messages:[...history,{role:'user',content:msg}],level:LEVELS[level],
         context_chunks:docChunks?pickChunks(msg,docChunks).map(c=>({page:c.page,content:c.content})):[],

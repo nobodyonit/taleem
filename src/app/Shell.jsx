@@ -125,7 +125,7 @@ function CommandPalette({open,onClose}){
   const items=useMemo(()=>{
     const list=[];
     navFor(role).flatMap(g=>g.items).forEach(i=>list.push({group:'Pages',icon:i.icon,label:i.label,hint:'Go to page',run:()=>nav('/app/'+i.path)}));
-    if(role==='student')LIB.forEach(t=>list.push({group:'Topics',icon:'cap',label:t.name,hint:SUBJECT_DEFS[t.subj].name+' · start lesson',run:()=>nav('/app/learn',{topicId:t.id})}));
+    if(role==='student'&&store.engine!=='cloud')LIB.forEach(t=>list.push({group:'Topics',icon:'cap',label:t.name,hint:SUBJECT_DEFS[t.subj].name+' · start lesson',run:()=>nav('/app/learn',{topicId:t.id})}));
     if(role==='student')subjects.forEach(s=>list.push({group:'Subjects',icon:s.icon||'book',label:s.name,hint:'Open subject',run:()=>nav('/app/subjects',{openSubject:s.id})}));
     if(role==='student')deadlines.filter(d=>d.status!=='done').forEach(d=>list.push({group:'Deadlines',icon:'calendar',label:d.title,hint:dueInfo(d).label,run:()=>nav('/app/deadlines',{highlight:d.id})}));
     if(role==='teacher')list.push({group:'Actions',icon:'plus',label:'New class',hint:'Create',run:()=>nav('/app/classes',{new:true})});
