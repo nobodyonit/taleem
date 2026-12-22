@@ -1,3 +1,4 @@
+import { LinkList } from '../ui/Links.jsx';
 import React, { useEffect, useRef, useState } from 'react';
 import { LEVELS, LIB_BY_ID, SUBJECT_DEFS, topicsOfSubject } from '../data/library.js';
 import { BAND_META, answerText, calcMastery, gradeShort, pickQuizQuestions } from '../engines/learning.js';
@@ -19,7 +20,8 @@ function LearnPage(){
   const[elapsed,setElapsed]=useState(0);const[feedback,setFeedback]=useState(null);const[results,setResults]=useState(null);
   const[exitConfirm,setExitConfirm]=useState(false);const[prevBand,setPrevBand]=useState(null);
   const startRef=useRef(null);const timerRef=useRef(null);const lessonStart=useRef(null);
-  useEffect(()=>{if(intent?.topicId){const t=LIB_BY_ID[intent.topicId];if(t){openLesson(t);}clearIntent();}},[intent]);
+  useEffect(()=>{if(intent?.topicId){const t=LIB_BY_ID[intent.topicId];if(t){openLesson(t);}clearIntent();}
+    else if(intent?.customTopicId){for(const s of store.list('subjects')){const t=(s.topics||[]).find(x=>x.id===intent.customTopicId);if(t){openCustom(t,s);break;}}clearIntent();}},[intent]);
   useEffect(()=>()=>{if(timerRef.current)clearInterval(timerRef.current);},[]);
   const openLesson=(t,lv)=>{setTopic(t);setCustomTopic(null);if(lv!==undefined)setLevel(lv);setStage('lesson');lessonStart.current=Date.now();};
   const openCustom=(ct,subj)=>{setCustomTopic({...ct,subjName:subj.name});setTopic(null);setStage('lesson');lessonStart.current=Date.now();};
@@ -117,6 +119,7 @@ function LearnPage(){
         <div className="flex gap-2 mt-6 flex-wrap">
           <Btn variant="p" icon="chat" onClick={()=>nav('/app/assistant',{ask:'Explain '+customTopic.name})}>Ask the assistant</Btn>
           <Btn variant="s" icon="network" onClick={()=>nav('/app/mindmaps')}>Map it out</Btn></div>
+        <LinkList links={customTopic.links} heading="Your links"/>
         <p className="text-[11px] text-mut mt-4">Custom topics are studied with the assistant (using your own AI key); the 17 built-in topics quiz fully offline.</p>
       </div></div>;
     const t=topic;

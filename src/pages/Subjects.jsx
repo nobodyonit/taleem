@@ -1,3 +1,4 @@
+import { LinkEditor, LinkList, cleanLinks } from '../ui/Links.jsx';
 import React, { useEffect, useMemo, useState } from 'react';
 import { SUBJECT_DEFS, topicsOfSubject } from '../data/library.js';
 import { COLORS8, PALETTE, SUBJ_ICONS, cls, dueInfo, fmtDateFull, hexA, uuid } from '../lib/utils.js';
@@ -8,15 +9,18 @@ import { BandChip, Btn, Chip, Drawer, Empty, Field, Modal, PageHead, Ring, Searc
 /* ================= SUBJECTS PAGE ================= */
 function SubjectModal({open,onClose,existing}){
   const{toast}=useApp();
-  const[form,setForm]=useState({name:'',color:'violet',icon:'book'});const[topics,setTopics]=useState([]);const[topicInput,setTopicInput]=useState('');const[err,setErr]=useState({});
-  useEffect(()=>{if(open){setForm(existing?{name:existing.name,color:existing.color,icon:existing.icon}:{name:'',color:'violet',icon:'book'});setTopics(existing?(existing.topics||[]):[]);setErr({});setTopicInput('');}},[open,existing]);
+  const[form,setForm]=useState({name:'',color:'violet',icon:'book'});const[topics,setTopics]=useState([]);const[topicInput,setTopicInput]=useState('');const[err,setErr]=useState({});const[linkTopic,setLinkTopic]=useState(null);
+  useEffect(()=>{if(open){setForm(existing?{name:existing.name,color:existing.color,icon:existing.icon}:{name:'',color:'violet',icon:'book'});setTopics(existing?(existing.topics||[]):[]);setErr({});setTopicInput('');setLinkTopic(null);}},[open,existing]);
   const save=()=>{
-    const e={};if(!form.name.trim())e.name='Give the subject a name.';if(Object.keys(e).length){setErr(e);return;}
-    if(existing){store.update('subjects',existing.id,{...form,name:form.name.trim(),topics});toast('Subject updated.','success');}
-    else{const count=store.list('subjects').length;store.insert('subjects',{...form,name:form.name.trim(),position:count,lib:null,topics});toast('Subject created.','success');}
+    const e={};if(!form.name.trim())e.name='Give the subject a name.';
+    let cleanTopics=topics;
+    try{cleanTopics=topics.map(t=>({...t,links:cleanLinks(t.links)}));}catch(x){e.links=x.message;}
+    if(Object.keys(e).length){setErr(e);return;}
+    if(existing){store.update('subjects',existing.id,{...form,name:form.name.trim(),topics:cleanTopics});toast('Subject updated.','success');}
+    else{const count=store.list('subjects').length;store.insert('subjects',{...form,name:form.name.trim(),position:count,lib:null,topics:cleanTopics});toast('Subject created.','success');}
     onClose();};
   const addTopic=()=>{const n=topicInput.trim();if(!n)return;if(topics.some(t=>t.name.toLowerCase()===n.toLowerCase())){setTopicInput('');return;}
-    setTopics(ts=>[...ts,{id:'custom-'+uuid(),name:n,custom:true}]);setTopicInput('');};
+    const id='custom-'+uuid();setTopics(ts=>[...ts,{id,name:n,custom:true,links:[]}]);setLinkTopic(id);setTopicInput('');};
   return <Modal open={open} onClose={onClose} title={existing?'Edit subject':'New subject'} footer={<><Btn variant="ghost" onClick={onClose}>Cancel</Btn><Btn variant="p" icon="check" onClick={save}>{existing?'Save changes':'Create subject'}</Btn></>}>
     <div className="space-y-4">
       <Field label="Subject name" error={err.name}><input className={cls('inp',err.name&&'inp-err')} value={form.name} onChange={e=>setForm(f=>({...f,name:e.target.value}))} placeholder="e.g. Operating Systems" autoFocus/></Field>
@@ -26,7 +30,9 @@ function SubjectModal({open,onClose,existing}){
       <Field label="Custom topics" hint="Built-in library topics are added automatically for library subjects. Custom topics get study scaffolds; ask the AI Study Assistant to go deeper.">
         <div className="flex gap-2"><input className="inp" value={topicInput} onChange={e=>setTopicInput(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();addTopic();}}} placeholder="Add a topic and press Enter"/>
           <Btn variant="s" icon="plus" onClick={addTopic}>Add</Btn></div>
-        {topics.length>0&&<div className="flex gap-1.5 flex-wrap mt-2">{topics.map(t=><Chip key={t.id} color="cyan">{t.name}<button onClick={()=>setTopics(ts=>ts.filter(x=>x.id!==t.id))} aria-label={'Remove '+t.name} className="ml-0.5 hover:opacity-70"><Icon name="x" size={10}/></button></Chip>)}</div>}
+        {topics.length>0&&<div className="flex gap-1.5 flex-wrap mt-2">{topics.map(t=><Chip key={t.id} color={linkTopic===t.id?'violet':'cyan'}><button type="button" onClick={()=>setLinkTopic(linkTopic===t.id?null:t.id)} aria-label={'Links for '+t.name} data-testid="topic-chip" className="hover:opacity-80">{t.name}{(t.links||[]).length>0&&<span className="ml-1 opacity-70">· {(t.links||[]).length} link{(t.links||[]).length===1?'':'s'}</span>}</button><button onClick={()=>{setTopics(ts=>ts.filter(x=>x.id!==t.id));if(linkTopic===t.id)setLinkTopic(null);}} aria-label={'Remove '+t.name} className="ml-0.5 hover:opacity-70"><Icon name="x" size={10}/></button></Chip>)}</div>}
+        {topics.length>0&&!linkTopic&&<p className="text-[11px] text-mut mt-2">Tip: click a topic to add links to it (documents, websites, YouTube, AI chats).</p>}
+        {topics.filter(t=>t.id===linkTopic).map(t=><div key={t.id} className="mt-3 p-3 rounded-xl border border-line bg-surface2"><LinkEditor testid="subject-links" label={'Links for “'+t.name+'”'} links={t.links||[]} error={err.links} onChange={ls=>setTopics(ts=>ts.map(x=>x.id===t.id?{...x,links:ls}:x))}/></div>)}
       </Field>
     </div>
   </Modal>;
@@ -137,6 +143,7 @@ function SubjectsPage(){
               <Icon name={t.lib?'cap':'bookmark'} size={13} className="text-mut shrink-0"/><span className="text-sm flex-1 truncate">{t.name}</span>
               {t.lib?(p?<BandChip band={p.band}/>:<Chip color="sky">Not studied</Chip>):<Chip color="cyan">Custom</Chip>}
               {t.lib&&<Btn size="sm" variant="s" onClick={()=>{setDrawer(null);nav('/app/learn',{topicId:t.id});}}>Study</Btn>}
+              {!t.lib&&<Btn size="sm" variant="s" onClick={()=>{setDrawer(null);nav('/app/learn',{customTopicId:t.id});}}>Open</Btn>}
             </div>;})}</div>}</div>
         <div><h4 className="text-xs font-bold uppercase tracking-wider text-mut mb-2">Linked deadlines</h4>
           {deadlines.filter(d=>d.subject_id===drawer.id).length===0?<p className="text-sm text-mut">No deadlines linked to this subject.</p>

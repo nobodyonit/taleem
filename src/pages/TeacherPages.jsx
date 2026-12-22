@@ -1,4 +1,5 @@
 import { AssignmentsTab, NextClassCard, TimetableTab } from '../classroom/schedule.jsx';
+import { LinkEditor, cleanLinks } from '../ui/Links.jsx';
 import React, { useEffect, useMemo, useState } from 'react';
 import { Classroom, attendanceStats } from '../classroom/api.js';
 import { ATT_TARGET_KEY, CodeBadge, ListSkel, LoadError, RichText, STATUS, colorOf, getTarget, pctColor, safeUrl, useAsync } from '../classroom/ui.jsx';
@@ -125,10 +126,9 @@ function TopicModal({open,onClose,classId,subject,existing,count,onSaved}){
     setF(existing?{title:existing.title,content:existing.content||'',resources:res}:{title:'',content:'',resources:[]});setErr({});}},[open,existing]);
   const setRes=(i,k,v)=>setF(x=>({...x,resources:x.resources.map((r,j)=>j===i?{...r,[k]:v}:r)}));
   const save=async()=>{const e={};if(!f.title.trim())e.title='Give the topic a title.';
-    const links=f.resources.filter(r=>r.url.trim()||r.title.trim());
-    if(links.some(r=>!safeUrl(r.url.trim())))e.url='Every document needs a full link starting with https://';
+    let links=[];try{links=cleanLinks(f.resources);}catch(x){e.url=x.message;}
     if(Object.keys(e).length){setErr(e);return;}setBusy(true);
-    try{const body={...f,resource_url:'',resources:links.map(r=>({title:(r.title.trim()||'Document').slice(0,80),url:safeUrl(r.url.trim())}))};
+    try{const body={...f,resource_url:'',resources:links};
     if(existing)await Classroom.updateTopic(existing.id,body);else await Classroom.addTopic(classId,subject.id,body,count);toast(existing?'Topic updated.':'Topic published — your students can learn it now.','success');onSaved();onClose();}
     catch(ex){setErr({title:ex.detail||ex.message});}setBusy(false);};
   return <Modal open={open} onClose={onClose} width="max-w-2xl" title={(existing?'Edit topic':'New topic')+(subject?' · '+subject.name:'')} footer={<><Btn variant="ghost" onClick={onClose}>Cancel</Btn><Btn variant="p" icon="check" loading={busy} onClick={save}>{existing?'Save changes':'Publish topic'}</Btn></>}>
@@ -136,13 +136,7 @@ function TopicModal({open,onClose,classId,subject,existing,count,onSaved}){
       <Field label="Topic title" error={err.title}><input className={cls('inp',err.title&&'inp-err')} value={f.title} maxLength={120} onChange={e=>setF(x=>({...x,title:e.target.value}))} placeholder="e.g. Newton’s laws of motion" autoFocus aria-label="Topic title"/></Field>
       <Field label="Lesson" hint="Write the lesson here. You can use # headings, - bullet lists, 1. numbered lists, **bold** and ``` code blocks. Students can also ask the AI about it.">
         <textarea className="inp min-h-[220px] font-mono text-[13px]" value={f.content} maxLength={60000} onChange={e=>setF(x=>({...x,content:e.target.value}))} placeholder={'# Newton’s first law\nAn object keeps its motion unless a force acts on it.\n- Inertia\n- Net force'} aria-label="Lesson text"/></Field>
-      <div role="group" aria-label="Documents and links"><span className="block text-xs font-semibold text-mut mb-1.5">Documents and links (optional)</span>
-        <div className="space-y-2">{f.resources.map((r,i)=><div key={i} className="flex gap-2 items-center" data-testid="res-row">
-          <input className="inp w-40 shrink-0" maxLength={80} value={r.title} onChange={e=>setRes(i,'title',e.target.value)} placeholder="Name, e.g. Notes" aria-label={'Document name '+(i+1)}/>
-          <input className={cls('inp flex-1 min-w-0',err.url&&'inp-err')} maxLength={450} value={r.url} onChange={e=>setRes(i,'url',e.target.value)} placeholder="https://…" aria-label={'Document link '+(i+1)}/>
-          <IBtn icon="trash" label={'Remove document '+(i+1)} size={13} onClick={()=>setF(x=>({...x,resources:x.resources.filter((_,j)=>j!==i)}))}/></div>)}
-          {f.resources.length<8&&<Btn size="sm" variant="s" icon="plus" onClick={()=>setF(x=>({...x,resources:[...x.resources,{title:'',url:''}]}))}>Add a document link</Btn>}</div>{err.url&&<span className="flex items-center gap-1 text-xs mt-1.5" style={{color:'var(--coral-t)'}}><Icon name="warn" size={12}/>{err.url}</span>}
-        <span className="block text-[11px] text-mut mt-1.5">Documents are not stored in Taleem Nest. Keep them in Google Drive, OneDrive or Dropbox, set sharing to “anyone with the link can view”, and paste the link here.</span></div>
+      <LinkEditor links={f.resources} onChange={r=>setF(x=>({...x,resources:r}))} error={err.url} label="Links for students (optional)"/>
     </div></Modal>;
 }
 function ContentTab({cls:klass}){

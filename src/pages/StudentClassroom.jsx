@@ -1,4 +1,5 @@
 import { StudentAssignments, TimetableTab } from '../classroom/schedule.jsx';
+import { LinkList } from '../ui/Links.jsx';
 import React, { useEffect, useMemo, useState } from 'react';
 import { Classroom, attendanceStats } from '../classroom/api.js';
 import { ListSkel, LoadError, RichText, STATUS, colorOf, pctColor, safeUrl, useAsync } from '../classroom/ui.jsx';
@@ -71,7 +72,7 @@ function documentForTopic(topic,subjectName){
 /* ---------- topic reader ---------- */
 function TopicReader({topic,subject,topics,done,best,onPassed,onBack,onToggleDone,onPick}){
   const{nav,toast,aiAllowed}=useApp();const idx=topics.findIndex(t=>t.id===topic.id);const prev=topics[idx-1],next=topics[idx+1];
-  const links=[...(topic.resources||[]),...(topic.resource_url&&!(topic.resources||[]).some(r=>r.url===topic.resource_url)?[{title:'Extra material from your teacher',url:topic.resource_url}]:[])].map(r=>({title:r.title||'Document',url:safeUrl(r.url)})).filter(r=>r.url);
+  const links=[...(topic.resources||[]),...(topic.resource_url&&!(topic.resources||[]).some(r=>r.url===topic.resource_url)?[{title:'Extra material from your teacher',url:topic.resource_url}]:[])];
   const ask=(q)=>{try{const doc=documentForTopic(topic,subject&&subject.name);nav('/app/assistant',q?{docId:doc.id,ask:q}:{docId:doc.id});}catch(e){toast('Could not open the assistant: '+(e.message||'error'),'error');}};
   return <div className="space-y-4">
     <button type="button" className="text-xs text-mut hover:text-ink flex items-center gap-1" onClick={onBack}><Icon name="arrowR" size={11} style={{transform:'rotate(180deg)'}}/>Back to subjects</button>
@@ -79,8 +80,7 @@ function TopicReader({topic,subject,topics,done,best,onPassed,onBack,onToggleDon
       {subject&&<Chip color="violet" className="mb-3">{subject.name}</Chip>}
       <h2 className="font-display font-bold text-xl sm:text-2xl mb-2">{topic.title}</h2>
       {topic.content?<RichText text={topic.content}/>:<p className="text-sm text-mut">Your teacher hasn’t written the lesson text for this topic yet.</p>}
-      {links.length>0&&<div className="mt-4 space-y-1.5" data-testid="topic-links"><div className="text-xs font-bold uppercase tracking-wider text-mut">Documents from your teacher</div>
-        {links.map((r,i)=><a key={i} className="flex items-center gap-1.5 text-sm font-semibold text-violet hover:underline" href={r.url} target="_blank" rel="noopener noreferrer"><Icon name="external" size={13}/>{r.title}</a>)}</div>}
+      <LinkList links={links} heading="Links from your teacher"/>
       <div className="flex flex-wrap gap-2 mt-6 pt-5 border-t border-line">
         <Btn variant={done?'s':'p'} icon={done?'checkCircle':'check'} onClick={onToggleDone}>{done?'Learned — undo':'Mark as learned'}</Btn>
         {aiAllowed?<><Btn variant="s" icon="wand" onClick={()=>ask('Explain this topic simply, step by step.')}>Explain it simply</Btn>
